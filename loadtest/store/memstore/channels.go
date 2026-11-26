@@ -312,20 +312,29 @@ func (s *MemStore) channelMemberAddedLocked(member *model.ChannelMember) {
 	if member == nil {
 		return
 	}
+	_, existed := s.memberLocked(member.ChannelId, member.UserId)
 	s.storeMemberLocked(member)
-	s.adjustMemberCountLocked(member.ChannelId, 1)
+	if !existed {
+		s.adjustMemberCountLocked(member.ChannelId, 1)
+	}
 }
 
 // channelMemberRemovedLocked handles CHANNEL_MEMBER_REMOVED and
 // REMOVE_MEMBER_FROM_CHANNEL.
 func (s *MemStore) channelMemberRemovedLocked(channelId, userId string) {
+	_, existed := s.memberLocked(channelId, userId)
 	s.removeMemberLocked(channelId, userId)
-	s.adjustMemberCountLocked(channelId, -1)
+	if existed {
+		s.adjustMemberCountLocked(channelId, -1)
+	}
 }
 
 // receivedChannelStatsLocked handles RECEIVED_CHANNEL_STATS.
 func (s *MemStore) receivedChannelStatsLocked(stats *model.ChannelStats) {
 	if stats == nil {
+		return
+	}
+	if _, ok := s.channels.byId[stats.ChannelId]; !ok {
 		return
 	}
 	c := *stats
@@ -560,7 +569,12 @@ func (s *MemStore) ReceivedChannelStats(stats *model.ChannelStats) {
 func (s *MemStore) LeaveChannel(channelId string) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	s.leaveChannelLocked(channelId)
+	p := store.ChannelRemovalPayload{Id: channelId}
+	if ch, ok := s.channels.byId[channelId]; ok {
+		p.TeamId = ch.TeamId
+		p.Type = ch.Type
+	}
+	s.dispatchLocked(store.Action{Type: store.ChannelsLeaveChannel, Data: p})
 }
 
 // ReceivedChannelDeleted sets the delete time of the channel.
@@ -568,7 +582,7 @@ func (s *MemStore) LeaveChannel(channelId string) {
 func (s *MemStore) ReceivedChannelDeleted(channelId string, deleteAt int64) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	s.receivedChannelDeletedLocked(channelId, deleteAt)
+	s.dispatchLocked(store.Action{Type: store.ChannelsReceivedChannelDeleted, Data: store.ChannelDeletedPayload{Id: channelId, DeleteAt: deleteAt}})
 }
 
 // ReceivedChannelUnarchived clears the delete time of the channel.
@@ -715,6 +729,9 @@ func (s *MemStore) SetChannelView(channelId string) error {
 		return errors.New("memstore: channelId should not be empty")
 	}
 
+	if _, ok := s.channels.byId[channelId]; !ok {
+		return nil
+	}
 	s.channels.views[channelId] = time.Now().Unix() * 1000
 
 	return nil
@@ -1018,6 +1035,11 @@ func channelsReducers() map[store.ActionType]reducerFn {
 		store.ChannelsLeaveChannel: func(s *MemStore, a store.Action) {
 			if p, ok := a.Data.(store.ChannelRemovalPayload); ok {
 				s.leaveChannelLocked(p.Id)
+			}
+		},
+		store.PostsReceivedNewPost: func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(*model.Post); ok && p != nil && p.DeleteAt == 0 {
+				s.channelPostedLocked(p.ChannelId, p.CreateAt, p.RootId != "")
 			}
 		},
 		store.ChannelsReceivedChannelDeleted: func(s *MemStore, a store.Action) {

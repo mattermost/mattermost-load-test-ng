@@ -120,12 +120,12 @@ func TestCollapsedThreadsEnabled(t *testing.T) {
 		prefs  model.Preferences
 		want   bool
 	}{
-		{"disabled", model.CollapsedThreadsDisabled, pref("true"), false},
-		{"always on", model.CollapsedThreadsAlwaysOn, pref("false"), true},
+		{"disabled", model.CollapsedThreadsDisabled, pref("on"), false},
+		{"always on", model.CollapsedThreadsAlwaysOn, pref("off"), true},
 		{"default on, no pref", model.CollapsedThreadsDefaultOn, nil, true},
-		{"default on, pref off", model.CollapsedThreadsDefaultOn, pref("false"), false},
+		{"default on, pref off", model.CollapsedThreadsDefaultOn, pref("off"), false},
 		{"default off, no pref", model.CollapsedThreadsDefaultOff, nil, false},
-		{"default off, pref on", model.CollapsedThreadsDefaultOff, pref("true"), true},
+		{"default off, pref on", model.CollapsedThreadsDefaultOff, pref("on"), true},
 		{"no config", "", nil, false},
 	}
 	for _, tt := range tests {

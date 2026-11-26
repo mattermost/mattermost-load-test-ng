@@ -301,11 +301,12 @@ func (s *MemStore) allTeamThreadsReadLocked(teamId string, lastViewedAt int64) {
 		return true
 	})
 
-	c := s.threads.counts[teamId]
-	c.TotalUnreadMentions = 0
-	c.TotalUnreadThreads = 0
-	c.TotalUnreadUrgentMentions = 0
-	s.threads.counts[teamId] = c
+	if c, ok := s.threads.counts[teamId]; ok {
+		c.TotalUnreadMentions = 0
+		c.TotalUnreadThreads = 0
+		c.TotalUnreadUrgentMentions = 0
+		s.threads.counts[teamId] = c
+	}
 }
 
 // decrementThreadCountsLocked applies the removal of one unread thread to the
@@ -558,6 +559,13 @@ func (s *MemStore) ThreadOrderInTeam(teamId string, unreadOnly bool) []string {
 	return s.threadOrderLocked(teamId, unreadOnly)
 }
 
+// ThreadOrderInCurrentTeam is ThreadOrderInTeam for the selected team.
+func (s *MemStore) ThreadOrderInCurrentTeam(unreadOnly bool) []string {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.threadOrderLocked(s.currentTeamIdLocked(), unreadOnly)
+}
+
 func (s *MemStore) threadIdsLocked(match func(*store.ThreadResponseWrapped) bool) []string {
 	var ids []string
 	s.threads.byId.each(func(id string, t *store.ThreadResponseWrapped) bool {
@@ -630,17 +638,21 @@ func threadsReducers() map[store.ActionType]reducerFn {
 		store.PostsPostDeleted: postRemovedThreadsReducer,
 		store.PostsPostRemoved: postRemovedThreadsReducer,
 		store.ChannelsLeaveChannel: func(s *MemStore, a store.Action) {
-			if ch, ok := a.Data.(*model.Channel); ok {
-				s.removeThreadsForChannelLocked(ch.Id, ch.TeamId)
+			if p, ok := a.Data.(store.ChannelRemovalPayload); ok {
+				s.removeThreadsForChannelLocked(p.Id, p.TeamId)
+			}
+		},
+		// The channel is still stored (the channels reducer only marks it as
+		// deleted), so its team can be read.
+		store.ChannelsReceivedChannelDeleted: func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(store.ChannelDeletedPayload); ok {
+				if ch, ok := s.channelLocked(p.Id); ok && p.DeleteAt != 0 {
+					s.removeThreadsForChannelLocked(p.Id, ch.TeamId)
+				}
 			}
 		},
 		store.UsersLogoutSuccess: func(s *MemStore, _ store.Action) {
 			s.threads.reset()
-		},
-		store.TeamsLeaveTeam: func(s *MemStore, a store.Action) {
-			if team, ok := a.Data.(*model.Team); ok {
-				s.removeThreadsForTeamLocked(team.Id)
-			}
 		},
 	}
 }

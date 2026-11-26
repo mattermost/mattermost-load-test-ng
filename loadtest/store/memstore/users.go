@@ -221,6 +221,10 @@ func (s *MemStore) SetProfileImage(userId string, lastPictureUpdate int) error {
 		return errors.New("memstore: userId should not be empty")
 	}
 
+	// Only for stored users, so the map does not outlive them.
+	if _, ok := s.userByIdLocked(userId); !ok {
+		return nil
+	}
 	s.users.profileImages[userId] = lastPictureUpdate
 	return nil
 }
@@ -244,6 +248,9 @@ func (s *MemStore) SetCPAValues(userID string, values map[string]json.RawMessage
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
+	if _, ok := s.userByIdLocked(userID); !ok {
+		return nil
+	}
 	s.users.cpaValues[userID] = values
 	return nil
 }

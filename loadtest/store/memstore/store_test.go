@@ -872,6 +872,7 @@ func TestCPAValues(t *testing.T) {
 	t.Run("GetCPAValues", func(t *testing.T) {
 		s := newStore(t)
 		userID := model.NewId()
+		require.NoError(t, s.SetUser(&model.User{Id: userID}))
 
 		expected := map[string]json.RawMessage{
 			"field": json.RawMessage(`"Field Value"`),

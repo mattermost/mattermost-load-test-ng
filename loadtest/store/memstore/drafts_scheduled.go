@@ -12,10 +12,11 @@ package memstore
 //     keyed, and DM/GM scheduled posts use the "directChannels" team like the
 //     webapp does) instead of by id with team lists.
 //   - Both are small by construction (the server limits them per user) and not bounded.
-//   - Stored values are the pointers given by the caller; selectors return copies.
+//   - Stored values are copies of the ones given by the caller; selectors return copies.
 
 import (
 	"errors"
+	"maps"
 
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store"
 
@@ -78,7 +79,7 @@ func (s *MemStore) upsertUserDraftLocked(teamId string, draft *model.Draft) {
 	if old, ok := s.draftsScheduled.drafts[teamId][key]; ok && old.UpdateAt > draft.UpdateAt {
 		return
 	}
-	s.draftsScheduled.drafts[teamId][key] = draft
+	s.draftsScheduled.drafts[teamId][key] = copyDraft(&model.Draft{}, draft)
 }
 
 // deleteUserDraftLocked removes the draft of the channel, or of the thread if rootId is set.
@@ -112,6 +113,7 @@ func (s *MemStore) scheduledPostReceivedLocked(teamId string, sp *model.Schedule
 	if sp == nil {
 		return
 	}
+	sp = copyScheduledPost(sp)
 	d := &s.draftsScheduled
 	teamKey := scheduledTeamKey(teamId)
 	if d.scheduledPosts[teamKey] == nil {
@@ -324,8 +326,11 @@ func copyDraft(dst, src *model.Draft) *model.Draft {
 	dst.Type = src.Type
 	dst.SetProps(src.GetProps())
 	dst.FileIds = append(model.StringArray(nil), src.FileIds...)
-	dst.Metadata = src.Metadata
-	dst.Priority = src.Priority
+	dst.Metadata = nil
+	if src.Metadata != nil {
+		dst.Metadata = src.Metadata.Copy()
+	}
+	dst.Priority = maps.Clone(src.Priority)
 	return dst
 }
 

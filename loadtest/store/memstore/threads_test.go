@@ -318,7 +318,7 @@ func TestReducer_LEAVE_CHANNEL_Threads(t *testing.T) {
 	})
 	s.ReceivedThreadCounts("team", store.ThreadCounts{Total: 3, TotalUnreadThreads: 2, TotalUnreadMentions: 4})
 
-	s.Dispatch(store.Action{Type: store.ChannelsLeaveChannel, Data: &model.Channel{Id: "c1", TeamId: "team"}})
+	s.Dispatch(store.Action{Type: store.ChannelsLeaveChannel, Data: store.ChannelRemovalPayload{Id: "c1", TeamId: "team"}})
 
 	require.Equal(t, 1, s.threads.byId.len())
 	mustThread(t, s, "t3")

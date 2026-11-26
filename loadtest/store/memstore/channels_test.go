@@ -282,6 +282,7 @@ func TestReducer_RECEIVED_CHANNEL_MEMBERS(t *testing.T) {
 func TestReducer_CHANNEL_MEMBER_ADDED_REMOVED(t *testing.T) {
 	newStoreWithStats := func(t *testing.T, count int64) *MemStore {
 		s := newChannelsTestStore(t)
+		s.ReceivedChannel(&model.Channel{Id: "ch"})
 		s.ReceivedChannelStats(&model.ChannelStats{ChannelId: "ch", MemberCount: count})
 		return s
 	}
@@ -345,6 +346,13 @@ func TestReducer_CHANNEL_MEMBER_ADDED_REMOVED(t *testing.T) {
 
 func TestReducer_RECEIVED_CHANNEL_STATS(t *testing.T) {
 	s := newChannelsTestStore(t)
+	// Stats of a channel that is not stored are dropped.
+	s.ReceivedChannelStats(&model.ChannelStats{ChannelId: "unknown", MemberCount: 1})
+	none, err := s.ChannelStats("unknown")
+	require.NoError(t, err)
+	require.Nil(t, none)
+
+	s.ReceivedChannel(&model.Channel{Id: "ch"})
 	in := &model.ChannelStats{ChannelId: "ch", MemberCount: 4}
 	s.Dispatch(store.Action{Type: store.ChannelsReceivedChannelStats, Data: in})
 	in.MemberCount = 99 // no aliasing

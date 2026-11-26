@@ -81,3 +81,58 @@ func TestThreadEvictionKeepsOwnPost(t *testing.T) {
 	require.True(t, ok)
 	require.Nil(t, th.Post)
 }
+
+func TestLeaveChannelCascades(t *testing.T) {
+	for _, typed := range []bool{false, true} {
+		s := newStore(t)
+		s.ReceivedChannel(&model.Channel{Id: "c1", TeamId: "team"})
+		s.ReceivedThreads([]*store.ThreadResponseWrapped{newThread("t1", "c1", 1, 1, 1)})
+		s.ReceivedThreadCounts("team", store.ThreadCounts{Total: 1})
+		require.NoError(t, s.SetPost(&model.Post{Id: "p1", ChannelId: "c1"}))
+		if typed {
+			s.LeaveChannel("c1")
+		} else {
+			s.Dispatch(store.Action{Type: store.ChannelsLeaveChannel, Data: store.ChannelRemovalPayload{Id: "c1", TeamId: "team"}})
+		}
+		ch, _ := s.Channel("c1")
+		require.Nil(t, ch)
+		_, err := s.Post("p1")
+		require.Error(t, err)
+		require.Equal(t, 0, s.threads.byId.len())
+		counts, _ := s.ThreadCounts("team")
+		require.Zero(t, counts.Total)
+	}
+}
+
+func TestLeaveTeamTypedCascades(t *testing.T) {
+	s := newStore(t)
+	s.ReceivedChannel(&model.Channel{Id: "c1", TeamId: "team"})
+	s.ReceivedThreads([]*store.ThreadResponseWrapped{newThread("t1", "c1", 1, 0, 0)})
+	s.LeaveTeam("team")
+	ch, _ := s.Channel("c1")
+	require.Nil(t, ch)
+	require.Equal(t, 0, s.threads.byId.len())
+}
+
+func TestChannelDeletedRemovesThreads(t *testing.T) {
+	s := newStore(t)
+	s.ReceivedChannel(&model.Channel{Id: "c1", TeamId: "team"})
+	s.ReceivedThreads([]*store.ThreadResponseWrapped{newThread("t1", "c1", 1, 0, 0)})
+	s.ReceivedChannelDeleted("c1", 5)
+	require.Equal(t, 0, s.threads.byId.len())
+}
+
+func TestDeletePostDropsPinned(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.SetPost(&model.Post{Id: "p1", ChannelId: "c1", IsPinned: true}))
+	s.lock.Lock()
+	s.searchTyping.pinned["c1"] = []string{"p1"}
+	s.lock.Unlock()
+	require.NoError(t, s.DeletePost("p1"))
+	require.Empty(t, s.searchTyping.pinned["c1"])
+}
+
+func TestThreadOrderInCurrentTeam(t *testing.T) {
+	s := newStore(t)
+	require.Empty(t, s.ThreadOrderInCurrentTeam(false))
+}

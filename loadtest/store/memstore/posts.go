@@ -181,7 +181,13 @@ func (s *MemStore) SetPost(post *model.Post) error {
 func (s *MemStore) DeletePost(postId string) error {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	s.dispatchLocked(store.Action{Type: store.PostsPostRemoved, Data: &model.Post{Id: postId}})
+	// The channel and root ids let the other slices clean up their data.
+	removed := &model.Post{Id: postId}
+	if stored, ok := s.postLocked(postId); ok {
+		removed.ChannelId = stored.ChannelId
+		removed.RootId = stored.RootId
+	}
+	s.dispatchLocked(store.Action{Type: store.PostsPostRemoved, Data: removed})
 	return nil
 }
 
@@ -380,12 +386,17 @@ func (s *MemStore) handlePostReceivedLocked(post *model.Post, isNew bool) {
 		return
 	}
 
-	s.storePostLocked(p)
-
-	// Delete any pending post that existed for this post.
+	// Whether a pending post is replaced must be known before storing the post,
+	// since storing it may evict the pending one from the ring.
 	var replacedPending bool
 	if p.PendingPostId != "" && p.PendingPostId != p.Id {
 		replacedPending = slices.Contains(s.posts.inChannel[p.ChannelId], p.PendingPostId)
+	}
+
+	s.storePostLocked(p)
+
+	// Delete any pending post that existed for this post.
+	if p.PendingPostId != "" && p.PendingPostId != p.Id {
 		s.removePostLocked(p.PendingPostId)
 	}
 
@@ -449,24 +460,13 @@ func (s *MemStore) receivedPostLocked(post *model.Post) {
 	s.handlePostReceivedLocked(post, false)
 }
 
-// receivedNewPostLocked handles RECEIVED_NEW_POST. It also bumps the
-// last_post_at fields of the channel, if it is stored.
+// receivedNewPostLocked handles RECEIVED_NEW_POST. The last_post_at fields of
+// the channel are bumped by the channels reducer.
 func (s *MemStore) receivedNewPostLocked(post *model.Post) {
 	if post == nil {
 		return
 	}
 	s.handlePostReceivedLocked(post, true)
-	if post.DeleteAt > 0 {
-		return
-	}
-	if ch, ok := s.channelLocked(post.ChannelId); ok {
-		if post.CreateAt > ch.LastPostAt {
-			ch.LastPostAt = post.CreateAt
-		}
-		if post.RootId == "" && post.CreateAt > ch.LastRootPostAt {
-			ch.LastRootPostAt = post.CreateAt
-		}
-	}
 }
 
 // receivedPostsLocked handles RECEIVED_POSTS. Posts are applied from oldest to
@@ -597,7 +597,11 @@ func (s *MemStore) postDeletedLocked(post *model.Post) {
 		stored.DeleteAt = model.GetMillis()
 	}
 	if stored.Metadata != nil {
-		stored.Metadata.Embeds = nil
+		// The metadata is shared with the post that was copied into the
+		// store, so it must be copied before it is modified.
+		m := *stored.Metadata
+		m.Embeds = nil
+		stored.Metadata = &m
 	}
 }
 

@@ -331,13 +331,12 @@ func (s *MemStore) RemoveMemberFromTeam(teamId, userId string) {
 	s.removeMemberFromTeamLocked(teamId, userId)
 }
 
-// LeaveTeam handles LEAVE_TEAM. Only the teams slice is handled here: the
-// channels and threads of the team are dropped by their own slices, which
-// listen to the same action.
+// LeaveTeam handles LEAVE_TEAM. It dispatches the action, so that the whole
+// cascade runs (see the LEAVE_TEAM reducer).
 func (s *MemStore) LeaveTeam(teamId string) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
-	s.leaveTeamLocked(teamId)
+	s.dispatchLocked(store.Action{Type: store.TeamsLeaveTeam, Data: &model.Team{Id: teamId}})
 }
 
 func (s *MemStore) selectTeamLocked(teamId string) {
@@ -489,7 +488,9 @@ func teamsReducers() map[store.ActionType]reducerFn {
 		},
 		store.TeamsLeaveTeam: func(s *MemStore, a store.Action) {
 			if t, ok := a.Data.(*model.Team); ok && t != nil {
-				// Threads first: they resolve their team through the channels.
+				// The order matters: the threads resolve their team through the
+				// channels, which therefore must still be stored, and the team
+				// goes last. The threads slice does not listen to LEAVE_TEAM.
 				s.removeThreadsForTeamLocked(t.Id)
 				s.removeChannelsForTeamLocked(t.Id)
 				s.leaveTeamLocked(t.Id)
