@@ -6,6 +6,8 @@ package memstore
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -1025,4 +1027,210 @@ func TestConfigIsValidReactions(t *testing.T) {
 	require.NoError(t, config.IsValid())
 	config.MaxStoredReactions = 0
 	require.Error(t, config.IsValid())
+}
+
+// callMethod calls the method with non-nil zero value arguments, so that it
+// can be called without knowing its semantics.
+func callMethod(s *MemStore, m reflect.Method) {
+	mt := m.Type
+	args := []reflect.Value{reflect.ValueOf(s)}
+	for i := 1; i < mt.NumIn(); i++ {
+		if mt.IsVariadic() && i == mt.NumIn()-1 {
+			break
+		}
+		in := mt.In(i)
+		switch in.Kind() {
+		case reflect.Ptr:
+			args = append(args, reflect.New(in.Elem()))
+		case reflect.Map:
+			args = append(args, reflect.MakeMap(in))
+		case reflect.Slice:
+			args = append(args, reflect.MakeSlice(in, 0, 0))
+		default:
+			args = append(args, reflect.Zero(in))
+		}
+	}
+	m.Func.Call(args)
+}
+
+// exportedMethods returns every exported method of the store.
+func exportedMethods(s *MemStore) []reflect.Method {
+	t := reflect.TypeOf(s)
+	methods := make([]reflect.Method, 0, t.NumMethod())
+	for i := 0; i < t.NumMethod(); i++ {
+		methods = append(methods, t.Method(i))
+	}
+	return methods
+}
+
+func TestStoreDeadlockAllMethods(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.SetUser(&model.User{Id: model.NewId()}))
+
+	methods := exportedMethods(s)
+	require.Greater(t, len(methods), 100)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			id := fmt.Sprintf("%d", i)
+			s.Dispatch(store.Action{Type: store.PostsReceivedPost, Data: &model.Post{Id: id, ChannelId: "ch"}})
+			s.Dispatch(store.Action{Type: store.UsersReceivedProfile, Data: &model.User{Id: id}})
+		}
+	}()
+
+	for _, m := range methods {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			callMethod(s, m)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			require.Failf(t, "deadlock occurred", "method %s did not return", m.Name)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestStoreRaceStress(t *testing.T) {
+	cfg := &Config{
+		MaxStoredPosts:          50,
+		MaxStoredUsers:          40,
+		MaxStoredChannelMembers: 30,
+		MaxStoredStatuses:       20,
+		MaxStoredThreads:        10,
+		MaxStoredReactions:      15,
+		TrackPostOrder:          true,
+	}
+	s, err := New(cfg)
+	require.NoError(t, err)
+	require.NoError(t, s.SetUser(&model.User{Id: model.NewId()}))
+
+	var wg sync.WaitGroup
+	// Every exported method, called with zero value arguments.
+	for _, m := range exportedMethods(s) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				callMethod(s, m)
+			}
+		}()
+	}
+	// Typed calls and actions with real data, running with Clear and selectors.
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 500; i++ {
+				id := fmt.Sprintf("%d-%d", w, i)
+				s.Dispatch(store.Action{Type: store.PostsReceivedPost, Data: &model.Post{Id: id, ChannelId: "ch", RootId: "root"}})
+				s.ReceivedProfile(&model.User{Id: id})
+				s.ReceivedStatuses(map[string]string{id: model.StatusOnline})
+				s.ReceivedReaction(&model.Reaction{PostId: id, UserId: id, EmojiName: "smile"})
+				s.ReceivedFilesForPost(id, []*model.FileInfo{{Id: id}})
+				s.BatchActions(
+					store.Action{Type: store.PostsReceivedPost, Data: &model.Post{Id: id + "b", ChannelId: "ch"}},
+					store.Action{Type: store.UsersReceivedProfile, Data: &model.User{Id: id + "b"}},
+				)
+				s.PostIdsInChannel("ch")
+				s.UserIds()
+				if i%100 == 0 {
+					s.Clear()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	require.LessOrEqual(t, s.posts.byId.len(), cfg.MaxStoredPosts)
+	require.LessOrEqual(t, s.users.profiles.len(), cfg.MaxStoredUsers)
+	require.LessOrEqual(t, s.users.statuses.len(), cfg.MaxStoredStatuses)
+	require.LessOrEqual(t, s.reactions.byKey.len(), cfg.MaxStoredReactions)
+	require.LessOrEqual(t, s.threads.byId.len(), cfg.MaxStoredThreads)
+	require.LessOrEqual(t, s.channels.members.len(), cfg.MaxStoredChannelMembers)
+}
+
+// TestMemoryBoundsEvictionCoupling checks that what hangs from a post or a
+// user is dropped with it, so that the secondary maps are bounded too.
+func TestMemoryBoundsEvictionCoupling(t *testing.T) {
+	const events = 100000
+
+	cfg := &Config{
+		MaxStoredPosts:          50,
+		MaxStoredUsers:          40,
+		MaxStoredChannelMembers: 30,
+		MaxStoredStatuses:       20,
+		MaxStoredThreads:        10,
+		MaxStoredReactions:      15,
+		TrackPostOrder:          true,
+	}
+	s, err := New(cfg)
+	require.NoError(t, err)
+	require.NoError(t, s.SetUser(&model.User{Id: "me"}))
+
+	for i := 0; i < events; i++ {
+		id := fmt.Sprintf("%d", i)
+		s.ReceivedNewPost(&model.Post{Id: id, ChannelId: fmt.Sprintf("ch%d", i%5)})
+		s.ReceivedPost(&model.Post{Id: id + "r", ChannelId: "ch0", RootId: id})
+		s.ReceivedReaction(&model.Reaction{PostId: id, UserId: "u", EmojiName: "smile"})
+		s.ReceivedFilesForPost(id, []*model.FileInfo{{Id: id}})
+		s.ReceivedProfile(&model.User{Id: id})
+		s.ReceivedCPAValues(id, map[string]json.RawMessage{"f": json.RawMessage(`"v"`)})
+		require.NoError(t, s.SetProfileImage(id, i))
+	}
+
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+
+	require.Equal(t, cfg.MaxStoredPosts, s.posts.byId.len())
+	require.Equal(t, cfg.MaxStoredUsers, s.users.profiles.len())
+
+	total := func(m map[string][]string) (n int) {
+		for _, v := range m {
+			n += len(v)
+		}
+		return n
+	}
+	require.LessOrEqual(t, total(s.posts.inChannel), cfg.MaxStoredPosts)
+	require.LessOrEqual(t, total(s.posts.inThread), cfg.MaxStoredPosts)
+
+	// Everything keyed by post must belong to a stored post.
+	for postId := range s.filesEmojis.filesByPost {
+		_, ok := s.posts.byId.get(postId)
+		require.True(t, ok, "files of evicted post %s", postId)
+	}
+	for postId := range s.reactions.byPost {
+		_, ok := s.posts.byId.get(postId)
+		require.True(t, ok, "reactions of evicted post %s", postId)
+	}
+	for _, list := range s.posts.inChannel {
+		for _, postId := range list {
+			_, ok := s.posts.byId.get(postId)
+			require.True(t, ok, "order id of evicted post %s", postId)
+		}
+	}
+
+	// Everything keyed by user must belong to a stored user.
+	for userId := range s.users.cpaValues {
+		_, ok := s.users.profiles.get(userId)
+		require.True(t, ok, "CPA values of evicted user %s", userId)
+	}
+	for userId := range s.users.profileImages {
+		_, ok := s.users.profiles.get(userId)
+		require.True(t, ok, "profile image of evicted user %s", userId)
+	}
 }
