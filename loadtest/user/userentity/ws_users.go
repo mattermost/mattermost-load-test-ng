@@ -17,6 +17,11 @@ func (ue *UserEntity) handleStatusChangedEvent(ev *model.WebSocketEvent) {
 	if userId == "" || status == "" {
 		return
 	}
+	// Only update the statuses of the users that are already stored, so that
+	// the bounded statuses are not evicted by users that are not used.
+	if _, ok := ue.store.UserById(userId); !ok && userId != ue.store.CurrentUserId() {
+		return
+	}
 	ue.store.ReceivedStatuses(map[string]string{userId: status})
 }
 

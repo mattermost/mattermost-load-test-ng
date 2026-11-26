@@ -5,6 +5,7 @@ package userentity
 
 import (
 	"encoding/json"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/store"
 	"testing"
 
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore"
@@ -129,6 +130,13 @@ func TestHandleStatusChangedEvent(t *testing.T) {
 	ev := model.NewWebSocketEvent(model.WebsocketEventStatusChange, "", "", "u2", nil, "")
 	ev.Add("user_id", "u2")
 	ev.Add("status", model.StatusDnd)
+
+	// Unstored users are ignored.
+	ue.wsEventHandlerForTest(ev)
+	_, ok := s.StatusForUserId("u2")
+	require.False(t, ok)
+
+	require.NoError(t, s.SetUsers([]*model.User{{Id: "u2"}}))
 	ue.wsEventHandlerForTest(ev)
 	status, ok := s.StatusForUserId("u2")
 	require.True(t, ok)
@@ -167,4 +175,25 @@ func (ue *UserEntity) wsEventHandlerForTest(ev *model.WebSocketEvent) {
 	if h, ok := wsEventHandlers[ev.EventType()]; ok {
 		h(ue, ev)
 	}
+}
+
+func TestHandlePostDeletedNotRandom(t *testing.T) {
+	ue, s := newWSTestEntity(t)
+	ue.wsEventHandlerForTest(newWSEvent(t, model.WebsocketEventPosted, "post", &model.Post{Id: "p1", ChannelId: "ch1", UserId: "u2"}, true))
+	_, err := s.RandomPostForChannel("ch1")
+	require.NoError(t, err)
+
+	ue.wsEventHandlerForTest(newWSEvent(t, model.WebsocketEventPostDeleted, "post", &model.Post{Id: "p1", ChannelId: "ch1", DeleteAt: 5}, true))
+	_, err = s.RandomPostForChannel("ch1")
+	require.Error(t, err)
+	_, err = s.RandomPost(store.SelectAny)
+	require.Error(t, err)
+}
+
+func TestShouldStorePostRejectsEmpty(t *testing.T) {
+	ue, s := newWSTestEntity(t)
+	ue.config.StoreAllPostsFromWS = true
+	ue.wsEventHandlerForTest(newWSEvent(t, model.WebsocketEventPosted, "post", &model.Post{}, true))
+	_, err := s.RandomPost(store.SelectAny)
+	require.Error(t, err)
 }

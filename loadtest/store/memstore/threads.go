@@ -220,6 +220,16 @@ func (s *MemStore) receivedThreadCountsLocked(teamId string, counts store.Thread
 // of every known team for a DM/GM thread). Counters are updated even if the
 // thread is not stored.
 func (s *MemStore) readChangedThreadLocked(p *store.ThreadReadChanged) {
+	if p.UseStoredPrev {
+		if t, ok := s.threadLocked(p.Id); ok {
+			q := *p
+			q.UseStoredPrev = false
+			q.PrevUnreadMentions = t.UnreadMentions
+			q.PrevUnreadReplies = t.UnreadReplies
+			q.IsUrgent = t.IsUrgent
+			p = &q
+		}
+	}
 	if t, ok := s.threadLocked(p.Id); ok {
 		t.LastViewedAt = p.LastViewedAt
 		t.UnreadMentions = p.NewUnreadMentions
@@ -236,6 +246,63 @@ func (s *MemStore) readChangedThreadLocked(p *store.ThreadReadChanged) {
 				s.applyReadChangedLocked(teamId, p)
 			}
 		}
+	}
+}
+
+// threadUpdatedFromWebSocketLocked handles THREAD_UPDATED_FROM_WS: a stored
+// thread is replaced, and the read state is applied with the previous counts
+// read from the store.
+func (s *MemStore) threadUpdatedFromWebSocketLocked(p *store.ThreadUpdatedFromWebSocket) {
+	t := p.Thread
+	prevMentions, prevReplies := p.PrevUnreadMentions, p.PrevUnreadReplies
+	var channelId string
+	if t.Post != nil {
+		channelId = t.Post.ChannelId
+	}
+	old, stored := s.threadLocked(t.PostId)
+	if stored {
+		prevMentions, prevReplies = old.UnreadMentions, old.UnreadReplies
+		s.receivedThreadLocked(&store.ThreadResponseWrapped{ThreadResponse: *t, LastUpdateAt: old.LastUpdateAt})
+	}
+	if stored || p.HasPrev {
+		s.readChangedThreadLocked(&store.ThreadReadChanged{
+			Id:                 t.PostId,
+			TeamId:             p.TeamId,
+			ChannelId:          channelId,
+			ChannelType:        p.ChannelType,
+			LastViewedAt:       t.LastViewedAt,
+			PrevUnreadMentions: prevMentions,
+			NewUnreadMentions:  t.UnreadMentions,
+			PrevUnreadReplies:  prevReplies,
+			NewUnreadReplies:   t.UnreadReplies,
+			IsUrgent:           t.IsUrgent,
+		})
+	}
+}
+
+// allChannelThreadsReadLocked marks the stored threads of a channel as read,
+// walking the stored threads in place.
+func (s *MemStore) allChannelThreadsReadLocked(p *store.AllChannelThreadsRead) {
+	var ct model.ChannelType
+	if ch, ok := s.channelLocked(p.ChannelId); ok {
+		ct = ch.Type
+	}
+	var ids []string
+	s.threads.byId.each(func(id string, t *store.ThreadResponseWrapped) bool {
+		if t.Post != nil && t.Post.ChannelId == p.ChannelId {
+			ids = append(ids, id)
+		}
+		return true
+	})
+	for _, id := range ids {
+		s.readChangedThreadLocked(&store.ThreadReadChanged{
+			Id:            id,
+			TeamId:        p.TeamId,
+			ChannelId:     p.ChannelId,
+			ChannelType:   ct,
+			LastViewedAt:  p.Timestamp,
+			UseStoredPrev: true,
+		})
 	}
 }
 
@@ -613,6 +680,16 @@ func threadsReducers() map[store.ActionType]reducerFn {
 		store.ThreadsReadChangedThread: func(s *MemStore, a store.Action) {
 			if p, ok := a.Data.(*store.ThreadReadChanged); ok {
 				s.readChangedThreadLocked(p)
+			}
+		},
+		store.ThreadsUpdatedFromWebSocket: func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(*store.ThreadUpdatedFromWebSocket); ok {
+				s.threadUpdatedFromWebSocketLocked(p)
+			}
+		},
+		store.ThreadsAllChannelThreadsRead: func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(*store.AllChannelThreadsRead); ok {
+				s.allChannelThreadsReadLocked(p)
 			}
 		},
 		store.ThreadsFollowChangedThread: func(s *MemStore, a store.Action) {

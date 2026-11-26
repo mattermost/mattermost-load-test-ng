@@ -11,10 +11,13 @@ import (
 )
 
 // shouldStorePost returns whether a post received through the WebSocket has to
-// be stored: only the posts of the current channel are, unless
+// be stored (when it has an id and a channel): only the posts of the current channel are, unless
 // Config.StoreAllPostsFromWS is set.
 func shouldStorePost(ue *UserEntity, post *model.Post) bool {
-	return ue.config.StoreAllPostsFromWS || (post.ChannelId != "" && ue.store.CurrentChannelId() == post.ChannelId)
+	if post.Id == "" || post.ChannelId == "" {
+		return false
+	}
+	return ue.config.StoreAllPostsFromWS || ue.store.CurrentChannelId() == post.ChannelId
 }
 
 // isPostStored returns whether the post is in the store.

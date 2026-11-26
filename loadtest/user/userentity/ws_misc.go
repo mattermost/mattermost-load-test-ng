@@ -136,19 +136,10 @@ func (ue *UserEntity) handleLeaveTeamEvent(ev *model.WebSocketEvent) {
 		return
 	}
 
-	channels := ue.store.ChannelsInTeam(teamId)
-	actions := make([]store.Action, 0, len(channels)+1)
-	actions = append(actions, store.Action{
-		Type: store.TeamsRemoveMemberFromTeam,
-		Data: &model.TeamMember{TeamId: teamId, UserId: userId},
-	})
-	for _, ch := range channels {
-		actions = append(actions, store.Action{
-			Type: store.ChannelsRemoveMemberFromChannel,
-			Data: store.ChannelRemovalPayload{Id: ch.Id, UserId: userId},
-		})
-	}
-	ue.store.BatchActions(actions...)
+	ue.store.BatchActions(
+		store.Action{Type: store.TeamsRemoveMemberFromTeam, Data: &model.TeamMember{TeamId: teamId, UserId: userId}},
+		store.Action{Type: store.ChannelsRemoveUserFromTeamChannels, Data: store.TeamUserPayload{TeamId: teamId, UserId: userId}},
+	)
 }
 
 // handleAddedToTeamEvent handles the added_to_team event. The event only has

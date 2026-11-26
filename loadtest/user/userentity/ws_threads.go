@@ -34,59 +34,18 @@ func (ue *UserEntity) handleThreadUpdatedEvent(ev *model.WebSocketEvent) {
 	if thread.PostId == "" {
 		return
 	}
-	teamId := ev.GetBroadcast().TeamId
-	prevMentions, hasPrevMentions := eventInt64(ev, "previous_unread_mentions")
-	prevReplies, hasPrevReplies := eventInt64(ev, "previous_unread_replies")
-
-	var actions [2]store.Action
-	n := 0
-
-	old, err := ue.store.Thread(thread.PostId)
-	stored := err == nil
-	if stored {
-		actions[n] = store.Action{
-			Type: store.ThreadsReceivedThread,
-			Data: &store.ThreadReceived{
-				Thread: &store.ThreadResponseWrapped{ThreadResponse: *thread, LastUpdateAt: old.LastUpdateAt},
-				TeamId: teamId,
-			},
-		}
-		n++
-		prevMentions, prevReplies = old.UnreadMentions, old.UnreadReplies
+	var channelType model.ChannelType
+	if thread.Post != nil {
+		channelType = ue.channelType(thread.Post.ChannelId)
 	}
-
-	// Update the thread read state only if the previous unread values are
-	// known: otherwise fetching a thread would skew the counts.
-	if stored || (hasPrevMentions && hasPrevReplies) {
-		var channelId string
-		if thread.Post != nil {
-			channelId = thread.Post.ChannelId
-		}
-		actions[n] = store.Action{
-			Type: store.ThreadsReadChangedThread,
-			Data: &store.ThreadReadChanged{
-				Id:                 thread.PostId,
-				TeamId:             teamId,
-				ChannelId:          channelId,
-				ChannelType:        ue.channelType(channelId),
-				LastViewedAt:       thread.LastViewedAt,
-				PrevUnreadMentions: prevMentions,
-				NewUnreadMentions:  thread.UnreadMentions,
-				PrevUnreadReplies:  prevReplies,
-				NewUnreadReplies:   thread.UnreadReplies,
-				IsUrgent:           thread.IsUrgent,
-			},
-		}
-		n++
-	}
-
-	switch n {
-	case 0:
-	case 1:
-		ue.store.Dispatch(actions[0])
-	default:
-		ue.store.BatchActions(actions[:n]...)
-	}
+	p := &store.ThreadUpdatedFromWebSocket{Thread: thread, TeamId: ev.GetBroadcast().TeamId, ChannelType: channelType}
+	var hasMentions, hasReplies bool
+	p.PrevUnreadMentions, hasMentions = eventInt64(ev, "previous_unread_mentions")
+	p.PrevUnreadReplies, hasReplies = eventInt64(ev, "previous_unread_replies")
+	p.HasPrev = hasMentions && hasReplies
+	// Whether the thread is stored, and its previous counts, are resolved by
+	// the reducer under the lock of the store.
+	ue.store.Dispatch(store.Action{Type: store.ThreadsUpdatedFromWebSocket, Data: p})
 }
 
 // handleThreadReadChangedEvent handles the thread_read_changed event (collapsed
@@ -113,11 +72,8 @@ func (ue *UserEntity) handleThreadReadChangedEvent(ev *model.WebSocketEvent) {
 		p.NewUnreadMentions, _ = eventInt64(ev, "unread_mentions")
 		p.PrevUnreadReplies, _ = eventInt64(ev, "previous_unread_replies")
 		p.NewUnreadReplies, _ = eventInt64(ev, "unread_replies")
-		if thread, err := ue.store.Thread(threadId); err == nil {
-			p.PrevUnreadMentions = thread.UnreadMentions
-			p.PrevUnreadReplies = thread.UnreadReplies
-			p.IsUrgent = thread.IsUrgent
-		}
+		// The previous counts of a stored thread are read by the reducer.
+		p.UseStoredPrev = true
 		ue.store.Dispatch(store.Action{Type: store.ThreadsReadChangedThread, Data: p})
 		return
 	}
@@ -127,29 +83,10 @@ func (ue *UserEntity) handleThreadReadChangedEvent(ev *model.WebSocketEvent) {
 		if !ok {
 			return
 		}
-		threads, err := ue.store.ThreadsSorted(false, false)
-		if err != nil {
-			return
-		}
-		var actions []store.Action
-		for _, thread := range threads {
-			if thread.Post == nil || thread.Post.ChannelId != channelId {
-				continue
-			}
-			actions = append(actions, store.Action{
-				Type: store.ThreadsReadChangedThread,
-				Data: &store.ThreadReadChanged{
-					Id:           thread.PostId,
-					TeamId:       ch.TeamId,
-					ChannelId:    channelId,
-					LastViewedAt: timestamp,
-					IsUrgent:     thread.IsUrgent,
-				},
-			})
-		}
-		if len(actions) > 0 {
-			ue.store.BatchActions(actions...)
-		}
+		ue.store.Dispatch(store.Action{
+			Type: store.ThreadsAllChannelThreadsRead,
+			Data: &store.AllChannelThreadsRead{ChannelId: channelId, TeamId: ch.TeamId, Timestamp: timestamp},
+		})
 		return
 	}
 

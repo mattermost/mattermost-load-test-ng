@@ -264,7 +264,7 @@ func (s *MemStore) RandomPost(st store.SelectionType) (model.Post, error) {
 	// Simplest case: just get a random user post from the stored posts.
 	if isSelectionType(st, store.SelectAny) {
 		s.posts.byId.each(func(_ string, p *model.Post) bool {
-			if p.Type == "" {
+			if p.Type == "" && p.DeleteAt == 0 {
 				pick.offer(p)
 			}
 			return true
@@ -280,7 +280,7 @@ func (s *MemStore) RandomPost(st store.SelectionType) (model.Post, error) {
 		}
 
 		s.posts.byId.each(func(_ string, p *model.Post) bool {
-			if p.Type != "" {
+			if p.Type != "" || p.DeleteAt != 0 {
 				return true
 			}
 
@@ -363,7 +363,7 @@ func (s *MemStore) RandomPostForChannel(channelId string) (model.Post, error) {
 	defer s.lock.RUnlock()
 
 	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
-		return p.Type == ""
+		return p.Type == "" && p.DeleteAt == 0
 	})
 }
 
@@ -373,7 +373,7 @@ func (s *MemStore) RandomReplyPostForChannel(channelId string) (model.Post, erro
 	defer s.lock.RUnlock()
 
 	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
-		return p.Type == "" && p.RootId != ""
+		return p.Type == "" && p.DeleteAt == 0 && p.RootId != ""
 	})
 }
 
@@ -384,7 +384,7 @@ func (s *MemStore) RandomPostForChannelByUser(channelId, userId string) (model.P
 	defer s.lock.RUnlock()
 
 	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
-		return p.UserId == userId && p.Type == ""
+		return p.UserId == userId && p.Type == "" && p.DeleteAt == 0
 	})
 }
 

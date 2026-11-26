@@ -46,6 +46,28 @@ type ThreadReadChanged struct {
 	PrevUnreadReplies  int64
 	NewUnreadReplies   int64
 	IsUrgent           bool
+	// UseStoredPrev makes the reducer take the previous counts and the urgency
+	// from the stored thread, if any, instead of the ones above.
+	UseStoredPrev bool
+}
+
+// ThreadUpdatedFromWebSocket is the payload of THREAD_UPDATED_FROM_WS.
+type ThreadUpdatedFromWebSocket struct {
+	Thread      *model.ThreadResponse
+	TeamId      string
+	ChannelType model.ChannelType
+	// PrevUnreadMentions and PrevUnreadReplies are used only if HasPrev is
+	// set and the thread is not stored.
+	PrevUnreadMentions int64
+	PrevUnreadReplies  int64
+	HasPrev            bool
+}
+
+// AllChannelThreadsRead is the payload of ALL_CHANNEL_THREADS_READ.
+type AllChannelThreadsRead struct {
+	ChannelId string
+	TeamId    string
+	Timestamp int64
 }
 
 // ThreadFollowChanged is the payload of FOLLOW_CHANGED_THREAD.

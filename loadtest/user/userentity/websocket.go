@@ -150,10 +150,22 @@ func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 	ue.wsServerSeq = ev.GetSequence() + 1
 
 	if handler, ok := wsEventHandlers[ev.EventType()]; ok {
-		handler(ue, ev)
+		ue.runWSHandler(handler, ev)
 	}
 
 	return nil
+}
+
+// runWSHandler calls the handler, recovering from panics (e.g. caused by a
+// malformed event) so that they do not take down the whole process.
+func (ue *UserEntity) runWSHandler(handler func(*UserEntity, *model.WebSocketEvent), ev *model.WebSocketEvent) {
+	defer func() {
+		if r := recover(); r != nil {
+			mlog.Error("userentity: panic while handling websocket event",
+				mlog.String("event", string(ev.EventType())), mlog.Any("panic", r))
+		}
+	}()
+	handler(ue, ev)
 }
 
 // listen starts to listen for messages on various channels.

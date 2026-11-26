@@ -85,7 +85,9 @@ func (ue *UserEntity) handleChannelMemberUpdatedEvent(ev *model.WebSocketEvent) 
 	}
 }
 
-// handleUserAddedEvent handles the user_added event. The membership and the
+// handleUserAddedEvent handles the user_added event. Unlike the webapp, which
+// only refreshes the stats and fetches the real membership, a stub member
+// (only ids) is stored, so that member counts stay in sync. The membership and the
 // stats of stored channels are updated. When the added user is the current one
 // the event does not have the channel nor the member, which the webapp fetches:
 // that is left to the controllers.
@@ -105,19 +107,16 @@ func (ue *UserEntity) handleUserAddedEvent(ev *model.WebSocketEvent) {
 // leaves the channel, and for the others only the membership is removed.
 // Mirrors handleUserRemovedEvent of websocket_actions.
 func (ue *UserEntity) handleUserRemovedEvent(ev *model.WebSocketEvent) {
-	me := ue.store.CurrentUserId()
-	if channelId := eventString(ev, "channel_id"); channelId != "" && ev.GetBroadcast().UserId == me {
-		ue.store.LeaveChannel(channelId)
-		return
+	if ev.GetBroadcast().UserId == ue.store.CurrentUserId() {
+		if channelId := eventString(ev, "channel_id"); channelId != "" {
+			ue.store.LeaveChannel(channelId)
+			return
+		}
 	}
 
 	channelId := ev.GetBroadcast().ChannelId
 	userId := eventString(ev, "user_id")
 	if channelId == "" || userId == "" {
-		return
-	}
-	if userId == me {
-		ue.store.LeaveChannel(channelId)
 		return
 	}
 	ue.store.ChannelMemberRemoved(channelId, userId)
@@ -154,31 +153,13 @@ func (ue *UserEntity) handleMultipleChannelsViewedEvent(ev *model.WebSocketEvent
 		return
 	}
 
-	var actions []store.Action
+	// The deltas are computed by the reducer, under the lock of the store.
+	actions := make([]store.Action, 0, len(*times))
 	for channelId, viewedAt := range *times {
-		member, ok := ue.store.MyChannelMember(channelId)
-		if !ok {
-			continue
-		}
-		if _, ok := ue.storedChannel(channelId); !ok {
-			continue
-		}
-
-		msgs := store.ChannelCountsChange{ChannelId: channelId}
-		if mc, ok := ue.store.ChannelMessageCount(channelId); ok {
-			msgs.Amount = mc.Total - member.MsgCount
-			msgs.AmountRoot = mc.Root - member.MsgCountRoot
-		}
-		actions = append(actions,
-			store.Action{Type: store.ChannelsDecrementUnreadMsgCount, Data: msgs},
-			store.Action{Type: store.ChannelsDecrementUnreadMentionCount, Data: store.ChannelCountsChange{
-				ChannelId:    channelId,
-				Amount:       member.MentionCount,
-				AmountRoot:   member.MentionCountRoot,
-				AmountUrgent: member.UrgentMentionCount,
-			}},
-			store.Action{Type: store.ChannelsReceivedLastViewedAt, Data: store.LastViewedAtPayload{ChannelId: channelId, LastViewedAt: viewedAt}},
-		)
+		actions = append(actions, store.Action{
+			Type: store.ChannelsMarkViewed,
+			Data: store.ChannelViewedPayload{ChannelId: channelId, ViewedAt: viewedAt},
+		})
 	}
 	if len(actions) > 0 {
 		ue.store.BatchActions(actions...)

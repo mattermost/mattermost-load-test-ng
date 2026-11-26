@@ -57,6 +57,18 @@ type ChannelDeletedPayload struct {
 	DeleteAt int64
 }
 
+// ChannelViewedPayload is the payload of MARK_CHANNEL_VIEWED.
+type ChannelViewedPayload struct {
+	ChannelId string
+	ViewedAt  int64
+}
+
+// TeamUserPayload is the payload of REMOVE_USER_FROM_TEAM_CHANNELS.
+type TeamUserPayload struct {
+	TeamId string
+	UserId string
+}
+
 // LastViewedAtPayload is the payload of RECEIVED_LAST_VIEWED_AT.
 type LastViewedAtPayload struct {
 	ChannelId    string

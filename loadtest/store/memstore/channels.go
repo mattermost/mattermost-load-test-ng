@@ -458,6 +458,32 @@ func (s *MemStore) decrementUnreadMentionCountLocked(c store.ChannelCountsChange
 	member.UrgentMentionCount = max(member.UrgentMentionCount-c.AmountUrgent, 0)
 }
 
+// markChannelViewedLocked marks a stored channel as read, with the deltas
+// computed from the current state (actionsToMarkChannelAsRead of the webapp).
+func (s *MemStore) markChannelViewedLocked(channelId string, viewedAt int64) {
+	member, ok := s.channels.myMembers[channelId]
+	if !ok {
+		return
+	}
+	if _, ok := s.channels.byId[channelId]; !ok {
+		return
+	}
+	msgs := store.ChannelCountsChange{ChannelId: channelId}
+	if mc, ok := s.channels.messageCounts[channelId]; ok {
+		msgs.Amount = mc.Total - member.MsgCount
+		msgs.AmountRoot = mc.Root - member.MsgCountRoot
+	}
+	mentions := store.ChannelCountsChange{
+		ChannelId:    channelId,
+		Amount:       member.MentionCount,
+		AmountRoot:   member.MentionCountRoot,
+		AmountUrgent: member.UrgentMentionCount,
+	}
+	s.decrementUnreadMsgCountLocked(msgs)
+	s.decrementUnreadMentionCountLocked(mentions)
+	s.receivedLastViewedAtLocked(channelId, viewedAt)
+}
+
 // receivedLastViewedAtLocked handles RECEIVED_LAST_VIEWED_AT.
 func (s *MemStore) receivedLastViewedAtLocked(channelId string, lastViewedAt int64) {
 	if member, ok := s.channels.myMembers[channelId]; ok {
@@ -1057,6 +1083,20 @@ func channelsReducers() map[store.ActionType]reducerFn {
 		store.ChannelsReceivedLastViewedAt: func(s *MemStore, a store.Action) {
 			if p, ok := a.Data.(store.LastViewedAtPayload); ok {
 				s.receivedLastViewedAtLocked(p.ChannelId, p.LastViewedAt)
+			}
+		},
+		store.ChannelsMarkViewed: func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(store.ChannelViewedPayload); ok {
+				s.markChannelViewedLocked(p.ChannelId, p.ViewedAt)
+			}
+		},
+		store.ChannelsRemoveUserFromTeamChannels: func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(store.TeamUserPayload); ok {
+				for id, ch := range s.channels.byId {
+					if ch.TeamId == p.TeamId {
+						s.channelMemberRemovedLocked(id, p.UserId)
+					}
+				}
 			}
 		},
 		store.ChannelsPostUnreadSuccess: func(s *MemStore, a store.Action) {

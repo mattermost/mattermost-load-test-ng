@@ -61,6 +61,10 @@ const (
 	ChannelsDecrementUnreadMentionCount ActionType = "DECREMENT_UNREAD_MENTION_COUNT"
 	ChannelsReceivedLastViewedAt        ActionType = "RECEIVED_LAST_VIEWED_AT"
 	ChannelsPostUnreadSuccess           ActionType = "POST_UNREAD_SUCCESS"
+	// Go-only: mark a stored channel as read computing the deltas under the lock.
+	ChannelsMarkViewed ActionType = "LT_MARK_CHANNEL_VIEWED"
+	// Go-only: remove a user from every stored channel of a team.
+	ChannelsRemoveUserFromTeamChannels ActionType = "LT_REMOVE_USER_FROM_TEAM_CHANNELS"
 
 	// Categories.
 	CategoriesReceivedCategories    ActionType = "RECEIVED_CATEGORIES"
@@ -100,6 +104,10 @@ const (
 	ThreadsFollowChangedThread   ActionType = "FOLLOW_CHANGED_THREAD"
 	ThreadsReadChangedThread     ActionType = "READ_CHANGED_THREAD"
 	ThreadsAllTeamThreadsRead    ActionType = "ALL_TEAM_THREADS_READ"
+	// Go-only: thread_updated event, reading the previous counts under the lock.
+	ThreadsUpdatedFromWebSocket ActionType = "LT_THREAD_UPDATED_FROM_WS"
+	// Go-only: mark all the stored threads of a channel as read.
+	ThreadsAllChannelThreadsRead ActionType = "LT_ALL_CHANNEL_THREADS_READ"
 	ThreadsDecrementThreadCounts ActionType = "DECREMENT_THREAD_COUNTS"
 
 	// General.
