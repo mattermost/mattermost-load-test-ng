@@ -89,7 +89,7 @@ limitation, `[ ]` not done.
 
 - [x] `userentity` actions store through the typed reducers (`ReceivedMe`, `ReceivedProfilesList`, `ReceivedStatuses`, `ReceivedTeamsList`, `ReceivedMyTeamMembers`, `LeaveTeam`, `LeaveChannel`, `ReceivedRoles`, `ReceivedCPAValues`, `ReceivedBookmark(s)`, `ReceivedNewPost`, `PostRemoved`, `ReceivedReaction`, `ReactionDeleted`, `ReceivedFilesForPost`, thread counts / follow / read / mark-all through `Dispatch`)
 - [x] websocket events for posts, reactions, statuses, user updates, channels, members, categories, bookmarks, threads, preferences, roles, config, license, teams, emojis, drafts and typing are routed to reducers
-- [ ] `control` and `simulcontroller` still use their own helpers (`control.CollapsedThreadsEnabled`, hand-rolled preference parsing) instead of the store selectors `PreferenceBool`, `CollapsedThreadsEnabled`, `UserIds`, `MyTeams`
+- [~] `control.CollapsedThreadsEnabled` now delegates to the store selector, but `control` and `simulcontroller` still read `Store().Preferences()` and parse preferences by hand instead of using `PreferenceBool`, `UserIds`, `MyTeams`
 - [ ] no controller or config path enables `TrackPostOrder`; `RandomPostForChannel` therefore uses its previous scan unless a caller turns it on
 
 ### Non-functional
