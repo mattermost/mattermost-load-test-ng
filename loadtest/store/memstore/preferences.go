@@ -192,16 +192,18 @@ func (s *MemStore) CollapsedThreadsEnabled() bool {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	// A missing config means not allowed, as in the webapp.
+	// An empty config falls through to the preference, as the load-test
+	// controllers always did.
 	switch s.general.clientConfig["CollapsedThreads"] {
-	case "", model.CollapsedThreadsDisabled:
+	case model.CollapsedThreadsDisabled:
 		return false
 	case model.CollapsedThreadsAlwaysOn:
 		return true
 	}
 	enabled := s.general.clientConfig["CollapsedThreads"] == model.CollapsedThreadsDefaultOn
 	if v, ok := s.preferenceValueLocked(model.PreferenceCategoryDisplaySettings, model.PreferenceNameCollapsedThreadsEnabled); ok {
-		enabled = v == "on"
+		// The server stores "on"/"off"; "true" is accepted for backwards compatibility.
+		enabled = v == "on" || v == "true"
 	}
 	return enabled
 }

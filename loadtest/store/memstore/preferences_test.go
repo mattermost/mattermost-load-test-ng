@@ -127,6 +127,8 @@ func TestCollapsedThreadsEnabled(t *testing.T) {
 		{"default off, no pref", model.CollapsedThreadsDefaultOff, nil, false},
 		{"default off, pref on", model.CollapsedThreadsDefaultOff, pref("on"), true},
 		{"no config", "", nil, false},
+		{"no config, pref on", "", pref("on"), true},
+		{"default off, legacy pref true", model.CollapsedThreadsDefaultOff, pref("true"), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

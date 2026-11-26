@@ -66,19 +66,20 @@ func (ue *UserEntity) SearchPosts(teamId, terms string, isOrSearch bool) (*model
 		return nil, err
 	}
 	if postList != nil {
-		ue.store.ReceivedPosts(postList)
-		ue.store.Dispatch(store.Action{
-			Type: store.SearchReceivedSearchPosts,
-			Data: &store.SearchPostsReceived{Order: postList.Order},
-		})
+		ue.store.BatchActions(
+			store.Action{Type: store.PostsReceivedPosts, Data: postList},
+			store.Action{Type: store.SearchReceivedSearchPosts, Data: &store.SearchPostsReceived{Order: postList.Order}},
+		)
 	}
 	return postList, nil
 }
 
 // storePostList stores the posts of the list and the order of the ones of the channel.
 func (ue *UserEntity) storePostList(channelId string, postList *model.PostList) {
-	ue.store.ReceivedPosts(postList)
-	ue.store.ReceivedPostsInChannel(channelId, postList.Order)
+	ue.store.BatchActions(
+		store.Action{Type: store.PostsReceivedPosts, Data: postList},
+		store.Action{Type: store.PostsReceivedPostsInChannel, Data: &store.PostsInChannelPayload{ChannelId: channelId, Order: postList.Order}},
+	)
 }
 
 // GetPostsForChannel fetches and stores posts in a given channelId.

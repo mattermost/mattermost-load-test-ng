@@ -29,15 +29,10 @@ func (ue *UserEntity) GetUserThreads(teamId string, options *model.GetUserThread
 		}
 	}
 
-	// Like fetchThreads in the webapp: the threads and the counts of the team
-	// are stored together.
-	threadsType := store.ThreadsReceivedThreads
-	if options.Unread {
-		threadsType = store.ThreadsReceivedUnreadThreads
-	}
-	ue.store.BatchActions(
-		store.Action{Type: threadsType, Data: &store.ThreadsReceived{TeamId: teamId, Threads: tWrapped}},
-		store.Action{Type: store.ThreadsReceivedThreadCounts, Data: &store.ThreadCountsReceived{
+	// Like the webapp: the counts are only stored by a totals-only request,
+	// and a thread list never overwrites them.
+	if options.TotalsOnly {
+		ue.store.Dispatch(store.Action{Type: store.ThreadsReceivedThreadCounts, Data: &store.ThreadCountsReceived{
 			TeamId: teamId,
 			Counts: store.ThreadCounts{
 				Total:                     threads.Total,
@@ -45,8 +40,15 @@ func (ue *UserEntity) GetUserThreads(teamId string, options *model.GetUserThread
 				TotalUnreadMentions:       threads.TotalUnreadMentions,
 				TotalUnreadUrgentMentions: threads.TotalUnreadUrgentMentions,
 			},
-		}},
-	)
+		}})
+		return tWrapped, nil
+	}
+
+	threadsType := store.ThreadsReceivedThreads
+	if options.Unread {
+		threadsType = store.ThreadsReceivedUnreadThreads
+	}
+	ue.store.Dispatch(store.Action{Type: threadsType, Data: &store.ThreadsReceived{TeamId: teamId, Threads: tWrapped}})
 
 	return tWrapped, nil
 }
@@ -91,8 +93,10 @@ func (ue *UserEntity) GetPostThreadWithOpts(threadId, etag string, opts model.Ge
 		hasNext = false
 	}
 
-	ue.store.ReceivedPosts(postList)
-	ue.store.ReceivedPostsInThread(threadId, postList.Order)
+	ue.store.BatchActions(
+		store.Action{Type: store.PostsReceivedPosts, Data: postList},
+		store.Action{Type: store.PostsReceivedPostsInThread, Data: &store.PostsInThreadPayload{RootId: threadId, Order: postList.Order}},
+	)
 	return postList.Order, hasNext, nil
 }
 

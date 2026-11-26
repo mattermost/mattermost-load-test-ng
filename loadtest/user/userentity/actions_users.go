@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/store"
+
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -409,10 +411,12 @@ func (ue *UserEntity) receiveStatuses(statusList []*model.Status) {
 		manual[status.UserId] = status.Manual
 		lastActivities[status.UserId] = status.LastActivityAt
 	}
-	ue.store.ReceivedStatuses(statuses)
-	ue.store.ReceivedDndEndTimes(dndEndTimes)
-	ue.store.ReceivedStatusesIsManual(manual)
-	ue.store.ReceivedLastActivities(lastActivities)
+	ue.store.BatchActions(
+		store.Action{Type: store.UsersReceivedStatuses, Data: statuses},
+		store.Action{Type: store.UsersReceivedDndEndTimes, Data: dndEndTimes},
+		store.Action{Type: store.UsersReceivedStatusesIsManual, Data: manual},
+		store.Action{Type: store.UsersReceivedLastActivities, Data: lastActivities},
+	)
 }
 
 // GetUsersStatusesByIds fetches and stores statuses for the specified users.

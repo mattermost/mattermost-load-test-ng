@@ -69,11 +69,7 @@ func (ue *UserEntity) RemoveUserFromChannel(channelId, userId string) error {
 		return err
 	}
 
-	me, err := ue.getUserFromStore()
-	if err != nil {
-		return err
-	}
-	if userId == me.Id {
+	if userId == ue.store.Id() {
 		ue.store.LeaveChannel(channelId)
 	} else {
 		ue.store.ChannelMemberRemoved(channelId, userId)
