@@ -86,9 +86,10 @@ func TestUser(t *testing.T) {
 		err := s.SetUsers(usrs)
 		require.NoError(t, err)
 		var uusrs []*model.User
-		for _, u := range s.users {
+		s.users.profiles.each(func(_ string, u *model.User) bool {
 			uusrs = append(uusrs, u)
-		}
+			return true
+		})
 		require.ElementsMatch(t, usrs, uusrs)
 	})
 
@@ -131,14 +132,14 @@ func TestUser(t *testing.T) {
 
 	t.Run("DeletePost", func(t *testing.T) {
 		s := newStore(t)
-		require.Empty(t, s.posts)
+		require.Zero(t, s.posts.byId.len())
 		p := &model.Post{Id: model.NewId()}
 		err := s.SetPost(p)
 		require.NoError(t, err)
-		require.NotEmpty(t, s.posts)
+		require.NotZero(t, s.posts.byId.len())
 		err = s.DeletePost(p.Id)
 		require.NoError(t, err)
-		require.Empty(t, s.posts)
+		require.Zero(t, s.posts.byId.len())
 	})
 
 	t.Run("SetPosts", func(t *testing.T) {
@@ -257,12 +258,14 @@ func TestStoreConsistency(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		require.Len(t, s.postsQueue.data, config.MaxStoredPosts)
-		require.Len(t, s.posts, config.MaxStoredPosts)
+		require.Len(t, s.posts.byId.queue.data, config.MaxStoredPosts)
+		require.Equal(t, config.MaxStoredPosts, s.posts.byId.len())
 
 		for i := 0; i < config.MaxStoredPosts; i++ {
 			id := fmt.Sprintf("%d", i+1)
-			require.Equal(t, id, s.posts[id].Id)
+			p, ok := s.posts.byId.get(id)
+			require.True(t, ok)
+			require.Equal(t, id, p.Id)
 		}
 
 		s.SetPost(&model.Post{Id: "1"})
@@ -271,8 +274,8 @@ func TestStoreConsistency(t *testing.T) {
 		s.DeletePost("2")
 		s.SetPost(&model.Post{Id: "3"})
 
-		require.Len(t, s.postsQueue.data, config.MaxStoredPosts)
-		require.Len(t, s.posts, config.MaxStoredPosts-1)
+		require.Len(t, s.posts.byId.queue.data, config.MaxStoredPosts)
+		require.Equal(t, config.MaxStoredPosts-1, s.posts.byId.len())
 
 		p, err := s.Post("1")
 		require.NoError(t, err)
@@ -290,16 +293,16 @@ func TestStoreConsistency(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		require.Len(t, s.posts, config.MaxStoredPosts)
-		require.Len(t, s.postsQueue.data, config.MaxStoredPosts)
+		require.Equal(t, config.MaxStoredPosts, s.posts.byId.len())
+		require.Len(t, s.posts.byId.queue.data, config.MaxStoredPosts)
 
 		for i := 0; i < config.MaxStoredPosts; i++ {
 			err := s.DeletePost(fmt.Sprintf("%d", i+1))
 			require.NoError(t, err)
 		}
 
-		require.Len(t, s.posts, 0)
-		require.Len(t, s.postsQueue.data, config.MaxStoredPosts)
+		require.Equal(t, 0, s.posts.byId.len())
+		require.Len(t, s.posts.byId.queue.data, config.MaxStoredPosts)
 	})
 }
 
@@ -481,12 +484,12 @@ func TestChannelMembers(t *testing.T) {
 		channelMembers := append(model.ChannelMembers{}, channelMember1, channelMember2)
 		err = s.SetChannelMembers(channelMembers)
 		require.NoError(t, err)
-		require.Equal(t, 2, len(s.channelMembers[channel.Id]))
+		require.Len(t, s.channelMembersLocked(channel.Id), 2)
 		err = s.RemoveChannelMember(channel.Id, channelMember1.UserId)
 		require.NoError(t, err)
 		members, err := s.ChannelMembers(channel.Id)
 		require.NoError(t, err)
-		require.Equal(t, 1, len(s.channelMembers[channel.Id]))
+		require.Len(t, s.channelMembersLocked(channel.Id), 1)
 		require.Equal(t, channelMember2, members[0])
 	})
 }
@@ -914,28 +917,28 @@ func TestSetReusesSlotOnReSet(t *testing.T) {
 		for _, id := range ids {
 			require.NoError(t, s.SetPost(&model.Post{Id: id}))
 		}
-		require.Len(t, s.posts, 3)
+		require.Equal(t, 3, s.posts.byId.len())
 	})
 
 	t.Run("users", func(t *testing.T) {
 		for _, id := range ids {
 			require.NoError(t, s.SetUsers([]*model.User{{Id: id}}))
 		}
-		require.Len(t, s.users, 3)
+		require.Equal(t, 3, s.users.profiles.len())
 	})
 
 	t.Run("statuses", func(t *testing.T) {
 		for _, id := range ids {
 			require.NoError(t, s.SetStatus(id, &model.Status{UserId: id}))
 		}
-		require.Len(t, s.statuses, 3)
+		require.Equal(t, 3, s.users.statuses.len())
 	})
 
 	t.Run("channel member", func(t *testing.T) {
 		for _, id := range ids {
 			require.NoError(t, s.SetChannelMember("ch", &model.ChannelMember{ChannelId: "ch", UserId: id}))
 		}
-		require.Len(t, s.channelMembers["ch"], 3)
+		require.Len(t, s.channelMembersLocked("ch"), 3)
 	})
 
 	t.Run("channel members", func(t *testing.T) {
@@ -943,14 +946,14 @@ func TestSetReusesSlotOnReSet(t *testing.T) {
 		for _, id := range ids {
 			require.NoError(t, s.SetChannelMembers(model.ChannelMembers{{ChannelId: "ch", UserId: id}}))
 		}
-		require.Len(t, s.channelMembers["ch"], 3)
+		require.Len(t, s.channelMembersLocked("ch"), 3)
 	})
 
 	t.Run("threads", func(t *testing.T) {
 		for _, id := range ids {
 			require.NoError(t, s.SetThread(&store.ThreadResponseWrapped{ThreadResponse: model.ThreadResponse{PostId: id}}))
 		}
-		require.Len(t, s.threads, 3)
+		require.Equal(t, 3, s.threads.byId.len())
 	})
 }
 

@@ -11,15 +11,16 @@ package memstore
 // It is not safe for concurrent use: callers hold the store lock.
 type ringMap[K comparable, V any] struct {
 	queue   *CQueue[V]
-	slots   []*V      // slot pointers by position, as handed out by queue.Get().
-	keys    []K       // key held by each slot, valid only where used is true.
-	used    []bool    // whether each slot currently holds a live entry.
-	index   map[K]int // key -> slot position.
-	free    []int     // positions of freed slots, consumed before advancing the queue.
-	next    int       // position the next queue.Get() will return, mirrors the queue.
-	size    int       // capacity.
-	scratch V         // copy of the last evicted value, see upsert.
-	zeroVal V         // zero value used to clear freed slots.
+	slots   []*V              // slot pointers by position, as handed out by queue.Get().
+	keys    []K               // key held by each slot, valid only where used is true.
+	used    []bool            // whether each slot currently holds a live entry.
+	index   map[K]int         // key -> slot position.
+	free    []int             // positions of freed slots, consumed before advancing the queue.
+	next    int               // position the next queue.Get() will return, mirrors the queue.
+	size    int               // capacity.
+	scratch V                 // copy of the last evicted value, see upsert.
+	zeroVal V                 // zero value used to clear freed slots.
+	copyFn  func(dst, src *V) // how values are copied into slots; nil means a plain struct copy.
 }
 
 // newRingMap creates a ringMap holding at most size entries.
@@ -43,7 +44,7 @@ func newRingMap[K comparable, V any](size int) (*ringMap[K, V], error) {
 // returned. The evicted pointer is only valid until the next call to upsert.
 func (r *ringMap[K, V]) upsert(k K, v *V) (evictedKey K, evicted *V, didEvict bool) {
 	if pos, ok := r.index[k]; ok {
-		*r.slots[pos] = *v
+		r.assign(r.slots[pos], v)
 		return evictedKey, nil, false
 	}
 
@@ -75,11 +76,20 @@ func (r *ringMap[K, V]) upsert(k K, v *V) (evictedKey K, evicted *V, didEvict bo
 		}
 	}
 
-	*r.slots[pos] = *v
+	r.assign(r.slots[pos], v)
 	r.keys[pos] = k
 	r.used[pos] = true
 	r.index[k] = pos
 	return evictedKey, evicted, didEvict
+}
+
+// assign copies src into the slot dst.
+func (r *ringMap[K, V]) assign(dst, src *V) {
+	if r.copyFn != nil {
+		r.copyFn(dst, src)
+		return
+	}
+	*dst = *src
 }
 
 // get returns the stored value for k. The pointer is owned by the ringMap.
@@ -108,11 +118,11 @@ func (r *ringMap[K, V]) len() int {
 	return len(r.index)
 }
 
-// each calls fn for every entry until it returns false. fn must not modify
-// the ringMap.
+// each calls fn for every entry, in slot order, until it returns false. fn must
+// not modify the ringMap.
 func (r *ringMap[K, V]) each(fn func(K, *V) bool) {
-	for k, pos := range r.index {
-		if !fn(k, r.slots[pos]) {
+	for pos, used := range r.used {
+		if used && !fn(r.keys[pos], r.slots[pos]) {
 			return
 		}
 	}

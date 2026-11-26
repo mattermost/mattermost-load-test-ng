@@ -36,6 +36,15 @@ type ThreadResponseWrapped struct {
 // UserStore is a read-only interface which provides access to various
 // data belonging to a user.
 type UserStore interface {
+	UsersReader
+	TeamsReader
+	GeneralReader
+	RolesPrefsReader
+	ChannelsReader
+	PostsReader
+	ThreadsReader
+	MiscReader
+
 	// Id returns the id for the stored user.
 	Id() string
 	// Username returns the username for the stored user.
@@ -192,6 +201,19 @@ type UserStore interface {
 // read access, also allows to edit the data of a user.
 type MutableUserStore interface {
 	UserStore
+	UsersWriter
+	TeamsWriter
+	GeneralWriter
+	RolesPrefsWriter
+	ChannelsWriter
+	PostsWriter
+	ThreadsWriter
+	MiscWriter
+
+	// Dispatch runs the reducers listening to the type of the given action.
+	Dispatch(a Action)
+	// BatchActions runs all the given actions, holding the store lock once.
+	BatchActions(as ...Action)
 
 	// Clear resets the store and removes all entries with the exception of the
 	// user object and state information (current team/channel) which are preserved.

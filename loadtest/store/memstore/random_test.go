@@ -185,18 +185,10 @@ func TestRandomUser(t *testing.T) {
 			Id: myId,
 		})
 		require.NoError(t, err)
-		s.users[""] = nil
+		// The ring map cannot hold nil values, so the only invalid data
+		// that can be stored is a user without an id.
+		require.NoError(t, s.SetUsers([]*model.User{{}}))
 		u, err := s.RandomUser()
-		require.Equal(t, ErrInvalidData, err)
-		require.Empty(t, u)
-
-		s.users[model.NewId()] = nil
-		u, err = s.RandomUser()
-		require.Equal(t, ErrInvalidData, err)
-		require.Empty(t, u)
-
-		s.users[model.NewId()] = &model.User{}
-		u, err = s.RandomUser()
 		require.Equal(t, ErrInvalidData, err)
 		require.Empty(t, u)
 	})
