@@ -2,6 +2,8 @@ package userentity
 
 import (
 	"context"
+
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/store"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -17,10 +19,10 @@ func (ue *UserEntity) CreateScheduledPost(teamId string, scheduledPost *model.Sc
 		return err
 	}
 
-	err = ue.store.SetScheduledPost(teamId, createdScheduledPost)
-	if err != nil {
-		return err
-	}
+	ue.store.Dispatch(store.Action{
+		Type: store.ScheduledPostsSingleScheduledPostReceived,
+		Data: &store.ScheduledPostReceived{TeamId: teamId, ScheduledPost: createdScheduledPost},
+	})
 
 	return nil
 }
@@ -37,7 +39,10 @@ func (ue *UserEntity) UpdateScheduledPost(teamId string, scheduledPost *model.Sc
 		return err
 	}
 
-	ue.Store().UpdateScheduledPost(teamId, updatedScheduledPost)
+	ue.store.Dispatch(store.Action{
+		Type: store.ScheduledPostsScheduledPostUpdated,
+		Data: &store.ScheduledPostReceived{TeamId: teamId, ScheduledPost: updatedScheduledPost},
+	})
 
 	return nil
 }
@@ -48,7 +53,11 @@ func (ue *UserEntity) DeleteScheduledPost(scheduledPost *model.ScheduledPost) er
 		return err
 	}
 
-	ue.Store().DeleteScheduledPost(scheduledPost)
+	ue.store.Dispatch(store.Action{
+		Type: store.ScheduledPostsScheduledPostDeleted,
+		Data: &store.ScheduledPostDeleted{ScheduledPost: scheduledPost},
+	})
+
 	return nil
 }
 
@@ -58,14 +67,16 @@ func (ue *UserEntity) GetTeamScheduledPosts(teamID string) error {
 		return err
 	}
 
-	for _, scheduledPostByTeamId := range scheduledPostsByTeam {
-		for _, scheduledPost := range scheduledPostByTeamId {
-			err := ue.store.SetScheduledPost(teamID, scheduledPost)
-			if err != nil {
-				return err
-			}
-		}
+	// The posts of the team and the direct ones are stored under the team.
+	var all []*model.ScheduledPost
+	for _, scheduledPosts := range scheduledPostsByTeam {
+		all = append(all, scheduledPosts...)
 	}
+
+	ue.store.Dispatch(store.Action{
+		Type: store.ScheduledPostsScheduledPostsReceived,
+		Data: &store.ScheduledPostsReceived{ScheduledPostsByTeamId: map[string][]*model.ScheduledPost{teamID: all}},
+	})
 
 	return nil
 }

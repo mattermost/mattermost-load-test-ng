@@ -32,15 +32,16 @@ func (ue *UserEntity) GetCPAValues(userId string) (map[string]json.RawMessage, e
 		return nil, err
 	}
 
-	err = ue.store.SetCPAValues(userId, values)
-	if err != nil {
-		return nil, err
-	}
+	ue.store.ReceivedCPAValues(userId, values)
 	return values, nil
 }
 
 // PatchCPAValues patches (or creates) a given user's custom profile attributes.
 func (ue *UserEntity) PatchCPAValues(values map[string]json.RawMessage) error {
-	_, _, err := ue.client.PatchCPAValues(context.Background(), values)
-	return err
+	patched, _, err := ue.client.PatchCPAValues(context.Background(), values)
+	if err != nil {
+		return err
+	}
+	ue.store.ReceivedCPAValues(ue.store.Id(), patched)
+	return nil
 }

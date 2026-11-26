@@ -1011,27 +1011,7 @@ func ReloadGQL(u user.User) UserActionResponse {
 }
 
 func CollapsedThreadsEnabled(u user.User) (bool, UserActionResponse) {
-	if u.Store().ClientConfig()["CollapsedThreads"] == model.CollapsedThreadsDisabled {
-		return false, UserActionResponse{}
-	}
-
-	if u.Store().ClientConfig()["CollapsedThreads"] == model.CollapsedThreadsAlwaysOn {
-		return true, UserActionResponse{}
-	}
-
-	collapsedThreads := u.Store().ClientConfig()["CollapsedThreads"] == model.CollapsedThreadsDefaultOn
-	prefs, err := u.Store().Preferences()
-	if err != nil {
-		return false, UserActionResponse{Err: NewUserError(err)}
-	}
-
-	for _, p := range prefs {
-		if p.Category == model.PreferenceCategoryDisplaySettings && p.Name == model.PreferenceNameCollapsedThreadsEnabled {
-			collapsedThreads = p.Value == "true"
-			break
-		}
-	}
-	return collapsedThreads, UserActionResponse{}
+	return u.Store().CollapsedThreadsEnabled(), UserActionResponse{}
 }
 
 func DraftsEnabled(u user.User) (bool, UserActionResponse) {

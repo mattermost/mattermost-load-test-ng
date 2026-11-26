@@ -13,7 +13,8 @@ func (ue *UserEntity) GetChannelBookmarks(channelId string, since int64) error {
 		return err
 	}
 
-	return ue.store.SetChannelBookmarks(bookmarks)
+	ue.store.ReceivedBookmarks(channelId, bookmarks)
+	return nil
 }
 
 // AddChannelBookmark creates a bookmark on the given channel
@@ -23,7 +24,8 @@ func (ue *UserEntity) AddChannelBookmark(bookmark *model.ChannelBookmark) error 
 		return err
 	}
 
-	return ue.store.AddChannelBookmark(bookmarkResp)
+	ue.store.ReceivedBookmark(bookmarkResp)
+	return nil
 }
 
 // UpdateChannelBookmark updates a given bookmark.
@@ -43,13 +45,12 @@ func (ue *UserEntity) UpdateChannelBookmark(bookmark *model.ChannelBookmarkWithF
 	}
 
 	if result.Deleted != nil {
-		bId := result.Deleted.Id
-		if err := ue.store.DeleteChannelBookmark(bId); err != nil {
-			return err
-		}
+		ue.store.BookmarkDeleted(result.Deleted.ChannelId, result.Deleted.Id)
 	}
-
-	return ue.store.UpdateChannelBookmark(result.Updated)
+	if result.Updated != nil {
+		ue.store.ReceivedBookmark(result.Updated)
+	}
+	return nil
 }
 
 // DeleteChannelBookmark deletes a given bookmarkId from a given channelId.
@@ -59,7 +60,8 @@ func (ue *UserEntity) DeleteChannelBookmark(channelId, bookmarkId string) error 
 		return err
 	}
 
-	return ue.store.DeleteChannelBookmark(result.Id)
+	ue.store.BookmarkDeleted(channelId, result.Id)
+	return nil
 }
 
 // UpdateChannelBookmarkSortOrder sets the new position of a bookmark for the given channel
@@ -69,5 +71,6 @@ func (ue *UserEntity) UpdateChannelBookmarkSortOrder(channelId, bookmarkId strin
 		return err
 	}
 
-	return ue.store.SetChannelBookmarks(result)
+	ue.store.ReceivedBookmarks(channelId, result)
+	return nil
 }
