@@ -153,8 +153,37 @@ func (s *MemStore) storedUsersLocked() []*model.User {
 	return users
 }
 
+// randomUser picks a random user other than the current one. It walks the
+// ring once instead of building a slice of the users.
 func (s *MemStore) randomUser() (model.User, error) {
-	return s.randomUserFrom(s.storedUsersLocked())
+	// If the current user is stored it is skipped on selection, so it does not
+	// count as a candidate. This also avoids spinning indefinitely when the
+	// store holds only the current user.
+	candidates := s.users.profiles.len()
+	if _, ok := s.users.profiles.get(s.user.Id); ok {
+		candidates--
+	}
+	if candidates < 1 {
+		return model.User{}, ErrLenMismatch
+	}
+
+	idx := rand.Intn(candidates)
+	var picked *model.User
+	s.users.profiles.each(func(_ string, u *model.User) bool {
+		if u.Id == s.user.Id {
+			return true
+		}
+		if idx == 0 {
+			picked = u
+			return false
+		}
+		idx--
+		return true
+	})
+	if picked == nil || picked.Id == "" {
+		return model.User{}, ErrInvalidData
+	}
+	return *picked, nil
 }
 
 // randomUserFrom picks a random user other than the current one from users,
@@ -230,13 +259,13 @@ func (s *MemStore) RandomPost(st store.SelectionType) (model.Post, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var posts []*model.Post
+	var pick reservoir[*model.Post]
 
 	// Simplest case: just get a random user post from the stored posts.
 	if isSelectionType(st, store.SelectAny) {
 		s.posts.byId.each(func(_ string, p *model.Post) bool {
 			if p.Type == "" {
-				posts = append(posts, p)
+				pick.offer(p)
 			}
 			return true
 		})
@@ -266,43 +295,66 @@ func (s *MemStore) RandomPost(st store.SelectionType) (model.Post, error) {
 				return true
 			}
 			if !isSelectionType(st, store.SelectMemberOf) && !isSelectionType(st, store.SelectNotMemberOf) {
-				posts = append(posts, p)
+				pick.offer(p)
 			} else {
 				_, isMember := s.myChannelMemberLocked(channel.Id)
 				if isMember && isSelectionType(st, store.SelectMemberOf) {
-					posts = append(posts, p)
+					pick.offer(p)
 				}
 				if !isMember && isSelectionType(st, store.SelectNotMemberOf) {
-					posts = append(posts, p)
+					pick.offer(p)
 				}
 			}
 			return true
 		})
 	}
 
-	if len(posts) == 0 {
+	if pick.n == 0 {
 		return model.Post{}, ErrPostNotFound
 	}
 
-	return *posts[rand.Intn(len(posts))].Clone(), nil
+	return *pick.picked.Clone(), nil
 }
 
-// randomPostLocked returns a copy of a random post that satisfies the filter.
-// The caller holds s.lock.
-func (s *MemStore) randomPostLocked(filter func(p *model.Post) bool) (model.Post, error) {
-	var posts []*model.Post
-	s.posts.byId.each(func(_ string, p *model.Post) bool {
-		if filter(p) {
-			posts = append(posts, p)
-		}
-		return true
-	})
+// reservoir picks one item uniformly out of a stream of candidates without
+// holding them in a slice.
+type reservoir[T any] struct {
+	picked T
+	n      int
+}
 
-	if len(posts) == 0 {
+func (r *reservoir[T]) offer(v T) {
+	r.n++
+	if rand.Intn(r.n) == 0 {
+		r.picked = v
+	}
+}
+
+// randomPostForChannelLocked returns a copy of a random post of the channel
+// that satisfies the filter. With Config.TrackPostOrder it only visits the ids
+// of the channel, otherwise it scans the stored posts. The caller holds s.lock.
+func (s *MemStore) randomPostForChannelLocked(channelId string, filter func(p *model.Post) bool) (model.Post, error) {
+	var pick reservoir[*model.Post]
+	if s.posts.trackOrder {
+		for _, id := range s.posts.inChannel[channelId] {
+			if p, ok := s.posts.byId.get(id); ok && p.ChannelId == channelId && filter(p) {
+				pick.offer(p)
+			}
+		}
+	} else {
+		s.posts.byId.each(func(_ string, p *model.Post) bool {
+			if p.ChannelId == channelId && filter(p) {
+				pick.offer(p)
+			}
+			return true
+		})
+	}
+
+	if pick.n == 0 {
 		return model.Post{}, ErrPostNotFound
 	}
 
-	return *posts[rand.Intn(len(posts))].Clone(), nil
+	return *pick.picked.Clone(), nil
 }
 
 // RandomPostForChannel returns a random post for the given channel.
@@ -310,8 +362,8 @@ func (s *MemStore) RandomPostForChannel(channelId string) (model.Post, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	return s.randomPostLocked(func(p *model.Post) bool {
-		return p.ChannelId == channelId && p.Type == ""
+	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
+		return p.Type == ""
 	})
 }
 
@@ -320,8 +372,8 @@ func (s *MemStore) RandomReplyPostForChannel(channelId string) (model.Post, erro
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	return s.randomPostLocked(func(p *model.Post) bool {
-		return p.ChannelId == channelId && p.Type == "" && p.RootId != ""
+	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
+		return p.Type == "" && p.RootId != ""
 	})
 }
 
@@ -331,8 +383,8 @@ func (s *MemStore) RandomPostForChannelByUser(channelId, userId string) (model.P
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	return s.randomPostLocked(func(p *model.Post) bool {
-		return p.ChannelId == channelId && p.UserId == userId && p.Type == ""
+	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
+		return p.UserId == userId && p.Type == ""
 	})
 }
 
@@ -364,13 +416,7 @@ func (s *MemStore) RandomTeamMember(teamId string) (model.TeamMember, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var teamMemberMap map[string]*model.TeamMember
-	for k, v := range s.teams.members {
-		if k == teamId {
-			teamMemberMap = v
-			break
-		}
-	}
+	teamMemberMap := s.teams.members[teamId]
 	key, err := pickRandomKeyFromMap(teamMemberMap)
 	if err != nil {
 		return model.TeamMember{}, err
@@ -418,18 +464,20 @@ func pickRandomKeyFromMap[K comparable, V any](m map[K]V) (K, error) {
 	return keys[idx], nil
 }
 
-// RandomThread returns a random post.
+// RandomThread returns a random thread. Only the picked thread is cloned.
 func (s *MemStore) RandomThread() (store.ThreadResponseWrapped, error) {
 	s.lock.RLock()
-	threads, err := s.getThreads(false)
-	s.lock.RUnlock()
-	if err != nil {
-		return store.ThreadResponseWrapped{}, err
-	}
-	if len(threads) == 0 {
+	defer s.lock.RUnlock()
+
+	var pick reservoir[*store.ThreadResponseWrapped]
+	s.threads.byId.each(func(_ string, t *store.ThreadResponseWrapped) bool {
+		pick.offer(t)
+		return true
+	})
+	if pick.n == 0 {
 		return store.ThreadResponseWrapped{}, ErrThreadNotFound
 	}
-	return *threads[rand.Intn(len(threads))], nil
+	return *cloneThreadResponse(pick.picked, &store.ThreadResponseWrapped{}), nil
 }
 
 // RandomDraftForTeam returns a random draft of the current user for the given team

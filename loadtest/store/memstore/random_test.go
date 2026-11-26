@@ -1145,4 +1145,72 @@ func TestRandomThread(t *testing.T) {
 		_, err := s.RandomThread()
 		require.Equal(t, ErrThreadNotFound, err)
 	})
+	t.Run("picks all", func(t *testing.T) {
+		s := newStore(t)
+		require.NoError(t, s.SetThreads([]*store.ThreadResponseWrapped{
+			{ThreadResponse: model.ThreadResponse{PostId: "t1", ReplyCount: 1}},
+			{ThreadResponse: model.ThreadResponse{PostId: "t2", ReplyCount: 2}},
+			{ThreadResponse: model.ThreadResponse{PostId: "t3", ReplyCount: 3}},
+		}))
+		seen := map[string]bool{}
+		for i := 0; i < 200; i++ {
+			th, err := s.RandomThread()
+			require.NoError(t, err)
+			seen[th.PostId] = true
+		}
+		assert.Len(t, seen, 3)
+	})
+}
+
+func TestRandomPostForChannelTrackPostOrder(t *testing.T) {
+	s := newPostsTestStore(t, 100, true)
+
+	_, err := s.RandomPostForChannel("ch")
+	require.Equal(t, ErrPostNotFound, err)
+
+	for _, p := range []*model.Post{
+		{Id: "p1", ChannelId: "ch", UserId: "u1", CreateAt: 1},
+		{Id: "p2", ChannelId: "ch", UserId: "u2", RootId: "p1", CreateAt: 2},
+		{Id: "p3", ChannelId: "other", UserId: "u1", CreateAt: 3},
+		{Id: "p4", ChannelId: "ch", UserId: "u1", Type: model.PostTypeJoinChannel, CreateAt: 4},
+	} {
+		s.ReceivedNewPost(p)
+	}
+
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		p, err := s.RandomPostForChannel("ch")
+		require.NoError(t, err)
+		require.Contains(t, []string{"p1", "p2"}, p.Id)
+		seen[p.Id] = true
+	}
+	assert.Len(t, seen, 2)
+
+	reply, err := s.RandomReplyPostForChannel("ch")
+	require.NoError(t, err)
+	assert.Equal(t, "p2", reply.Id)
+
+	byUser, err := s.RandomPostForChannelByUser("ch", "u1")
+	require.NoError(t, err)
+	assert.Equal(t, "p1", byUser.Id)
+
+	_, err = s.RandomPostForChannel("unknown")
+	assert.Equal(t, ErrPostNotFound, err)
+}
+
+func TestRandomUserPicksAllOthers(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.SetUser(&model.User{Id: "me"}))
+	_, err := s.RandomUser()
+	require.Equal(t, ErrLenMismatch, err)
+
+	require.NoError(t, s.SetUsers([]*model.User{{Id: "me"}, {Id: "a"}, {Id: "b"}, {Id: "c"}}))
+	seen := map[string]bool{}
+	for i := 0; i < 300; i++ {
+		u, err := s.RandomUser()
+		require.NoError(t, err)
+		require.NotEqual(t, "me", u.Id)
+		seen[u.Id] = true
+	}
+	assert.Len(t, seen, 3)
 }

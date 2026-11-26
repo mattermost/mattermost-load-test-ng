@@ -27,6 +27,12 @@ func TestUpdateScheduledPostUsesItsOwnChannel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// This runs in the server goroutine, so it must not use require, which
 		// calls FailNow. The test body still fails through resp.Err.
+		if !strings.Contains(r.URL.Path, "/posts/schedule/") {
+			// A mention in the message makes the controller autocomplete
+			// users, which is not what this test is about.
+			_, _ = w.Write([]byte(`{"users":[],"out_of_channel":[]}`))
+			return
+		}
 		sp := &model.ScheduledPost{}
 		if err := json.NewDecoder(r.Body).Decode(sp); err != nil {
 			t.Errorf("decoding scheduled post: %v", err)
@@ -64,6 +70,8 @@ func TestUpdateScheduledPostUsesItsOwnChannel(t *testing.T) {
 	}
 
 	require.NoError(t, store.SetUser(user))
+	// createMessage may mention another user, so the store needs one.
+	require.NoError(t, store.SetUsers([]*model.User{{Id: model.NewId(), Username: "other"}}))
 	require.NoError(t, store.SetChannel(scheduledChannel))
 	require.NoError(t, store.SetChannel(currentChannel))
 	require.NoError(t, store.SetCurrentChannel(currentChannel))

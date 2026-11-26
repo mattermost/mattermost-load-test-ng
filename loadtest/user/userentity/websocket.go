@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/user/websocket"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -25,74 +24,100 @@ const (
 
 var errSeqMismatch = errors.New("mismatch in server sequence number")
 
-func (ue *UserEntity) handleReactionEvent(ev *model.WebSocketEvent) error {
-	var data string
-	if el, ok := ev.GetData()["reaction"]; !ok {
-		return errors.New("reaction data is missing")
-	} else if data, ok = el.(string); !ok {
-		return fmt.Errorf("type of the reaction data should be a string, but it is %T", el)
-	}
+// wsEventHandlers routes the WebSocket events to their handlers, which are
+// named after the ones in webapp's actions/websocket_actions.
+// Handlers decode only what they need, call the store reducers and do no HTTP.
+var wsEventHandlers = map[model.WebsocketEventType]func(*UserEntity, *model.WebSocketEvent){
+	// Posts and reactions.
+	model.WebsocketEventPosted:          (*UserEntity).handleNewPostEvent,
+	model.WebsocketEventPostEdited:      (*UserEntity).handlePostEditEvent,
+	model.WebsocketEventPostDeleted:     (*UserEntity).handlePostDeleteEvent,
+	model.WebsocketEventReactionAdded:   (*UserEntity).handleReactionAddedEvent,
+	model.WebsocketEventReactionRemoved: (*UserEntity).handleReactionRemovedEvent,
 
-	var reaction *model.Reaction
-	if err := json.Unmarshal([]byte(data), &reaction); err != nil {
-		return err
-	}
+	// Users.
+	model.WebsocketEventStatusChange: (*UserEntity).handleStatusChangedEvent,
+	model.WebsocketEventUserUpdated:  (*UserEntity).handleUserUpdatedEvent,
 
-	currentChannel, err := ue.store.CurrentChannel()
-	if err != nil && !errors.Is(err, memstore.ErrChannelNotFound) {
-		return fmt.Errorf("failed to get current channel from store: %w", err)
-	} else if currentChannel == nil {
-		return nil
-	}
+	// Channels.
+	model.WebsocketEventChannelUpdated:              (*UserEntity).handleChannelUpdatedEvent,
+	model.WebsocketEventChannelDeleted:              (*UserEntity).handleChannelDeletedEvent,
+	model.WebsocketEventChannelRestored:             (*UserEntity).handleChannelRestoredEvent,
+	model.WebsocketEventChannelMemberUpdated:        (*UserEntity).handleChannelMemberUpdatedEvent,
+	model.WebsocketEventUserAdded:                   (*UserEntity).handleUserAddedEvent,
+	model.WebsocketEventUserRemoved:                 (*UserEntity).handleUserRemovedEvent,
+	model.WebsocketEventPostUnread:                  (*UserEntity).handlePostUnreadEvent,
+	model.WebsocketEventMultipleChannelsViewed:      (*UserEntity).handleMultipleChannelsViewedEvent,
+	model.WebsocketEventSidebarCategoryCreated:      (*UserEntity).handleSidebarCategoryCreatedEvent,
+	model.WebsocketEventSidebarCategoryUpdated:      (*UserEntity).handleSidebarCategoryUpdatedEvent,
+	model.WebsocketEventSidebarCategoryDeleted:      (*UserEntity).handleSidebarCategoryDeletedEvent,
+	model.WebsocketEventSidebarCategoryOrderUpdated: (*UserEntity).handleSidebarCategoryOrderUpdatedEvent,
+	model.WebsocketEventChannelBookmarkCreated:      (*UserEntity).handleChannelBookmarkCreatedEvent,
+	model.WebsocketEventChannelBookmarkUpdated:      (*UserEntity).handleChannelBookmarkUpdatedEvent,
+	model.WebsocketEventChannelBookmarkDeleted:      (*UserEntity).handleChannelBookmarkDeletedEvent,
+	model.WebsocketEventChannelBookmarkSorted:       (*UserEntity).handleChannelBookmarkSortedEvent,
 
-	post, err := ue.store.Post(reaction.PostId)
-	if errors.Is(err, memstore.ErrPostNotFound) || post.ChannelId != currentChannel.Id {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("failed to get post from store: %w", err)
-	}
+	// Threads.
+	model.WebsocketEventThreadUpdated:       (*UserEntity).handleThreadUpdatedEvent,
+	model.WebsocketEventThreadReadChanged:   (*UserEntity).handleThreadReadChangedEvent,
+	model.WebsocketEventThreadFollowChanged: (*UserEntity).handleThreadFollowChangedEvent,
 
-	switch ev.EventType() {
-	case model.WebsocketEventReactionAdded:
-		return ue.store.SetReaction(reaction)
-	case model.WebsocketEventReactionRemoved:
-		if ok, err := ue.store.DeleteReaction(reaction); err != nil {
-			return err
-		} else if !ok {
-			return errors.New("could not find reaction in the store")
-		}
-	}
-
-	return nil
+	// Preferences, roles, config, teams, emojis, drafts and typing.
+	model.WebsocketEventPreferenceChanged:  (*UserEntity).handlePreferenceChangedEvent,
+	model.WebsocketEventPreferencesChanged: (*UserEntity).handlePreferencesChangedEvent,
+	model.WebsocketEventPreferencesDeleted: (*UserEntity).handlePreferencesDeletedEvent,
+	model.WebsocketEventRoleUpdated:        (*UserEntity).handleRoleUpdatedEvent,
+	model.WebsocketEventConfigChanged:      (*UserEntity).handleConfigChangedEvent,
+	model.WebsocketEventLicenseChanged:     (*UserEntity).handleLicenseChangedEvent,
+	model.WebsocketEventUpdateTeam:         (*UserEntity).handleUpdateTeamEvent,
+	model.WebsocketEventDeleteTeam:         (*UserEntity).handleDeleteTeamEvent,
+	model.WebsocketEventRestoreTeam:        (*UserEntity).handleRestoreTeamEvent,
+	model.WebsocketEventLeaveTeam:          (*UserEntity).handleLeaveTeamEvent,
+	model.WebsocketEventAddedToTeam:        (*UserEntity).handleAddedToTeamEvent,
+	model.WebsocketEventEmojiAdded:         (*UserEntity).handleAddEmojiEvent,
+	model.WebsocketEventDraftCreated:       (*UserEntity).handleDraftUpsertEvent,
+	model.WebsocketEventDraftUpdated:       (*UserEntity).handleDraftUpsertEvent,
+	model.WebsocketEventDraftDeleted:       (*UserEntity).handleDraftDeletedEvent,
+	model.WebsocketScheduledPostCreated:    (*UserEntity).handleScheduledPostCreatedEvent,
+	model.WebsocketScheduledPostUpdated:    (*UserEntity).handleScheduledPostUpdatedEvent,
+	model.WebsocketScheduledPostDeleted:    (*UserEntity).handleScheduledPostDeletedEvent,
+	model.WebsocketEventTyping:             (*UserEntity).handleTypingEvent,
 }
 
-func (ue *UserEntity) handlePostEvent(ev *model.WebSocketEvent) error {
-	var data string
-	if el, ok := ev.GetData()["post"]; !ok {
-		return errors.New("post data is missing")
-	} else if data, ok = el.(string); !ok {
-		return fmt.Errorf("type of the post data should be a string, but it is %T", el)
+// decodeEventString decodes the JSON string found under key in the data of the
+// event.
+func decodeEventString[T any](ev *model.WebSocketEvent, key string) (*T, error) {
+	el, ok := ev.GetData()[key]
+	if !ok {
+		return nil, fmt.Errorf("%s data is missing", key)
 	}
-
-	var post *model.Post
-	if err := json.Unmarshal([]byte(data), &post); err != nil {
-		return err
+	data, ok := el.(string)
+	if !ok {
+		return nil, fmt.Errorf("type of the %s data should be a string, but it is %T", key, el)
 	}
-
-	switch ev.EventType() {
-	case model.WebsocketEventPosted, model.WebsocketEventPostEdited:
-		currentChannel, err := ue.store.CurrentChannel()
-		if err == nil && currentChannel.Id == post.ChannelId {
-			return ue.store.SetPost(post)
-		} else if err != nil && !errors.Is(err, memstore.ErrChannelNotFound) {
-			return fmt.Errorf("failed to get current channel from store: %w", err)
-		}
-	case model.WebsocketEventPostDeleted:
-		return ue.store.DeletePost(post.Id)
+	var v T
+	if err := json.Unmarshal([]byte(data), &v); err != nil {
+		return nil, err
 	}
+	return &v, nil
+}
 
-	return nil
+// decodeEventObject decodes the JSON object found under key in the data of the
+// event.
+func decodeEventObject[T any](ev *model.WebSocketEvent, key string) (*T, error) {
+	el, ok := ev.GetData()[key]
+	if !ok {
+		return nil, fmt.Errorf("%s data is missing", key)
+	}
+	data, err := json.Marshal(el)
+	if err != nil {
+		return nil, err
+	}
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		return nil, err
+	}
+	return &v, nil
 }
 
 // wsEventHandler handles the given WebSocket event by calling the appropriate
@@ -124,11 +149,8 @@ func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 
 	ue.wsServerSeq = ev.GetSequence() + 1
 
-	switch ev.EventType() {
-	case model.WebsocketEventReactionAdded, model.WebsocketEventReactionRemoved:
-		return ue.handleReactionEvent(ev)
-	case model.WebsocketEventPosted, model.WebsocketEventPostEdited, model.WebsocketEventPostDeleted:
-		return ue.handlePostEvent(ev)
+	if handler, ok := wsEventHandlers[ev.EventType()]; ok {
+		handler(ue, ev)
 	}
 
 	return nil
