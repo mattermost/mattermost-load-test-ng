@@ -130,6 +130,10 @@ const (
 	SearchRemoveSearchPosts         ActionType = "REMOVE_SEARCH_POSTS"
 	SearchReceivedSearchPinnedPosts ActionType = "RECEIVED_SEARCH_PINNED_POSTS"
 
+	// Typing (WebSocketTypes of the webapp).
+	WebSocketTyping        ActionType = "TYPING"
+	WebSocketStoppedTyping ActionType = "STOPPED_TYPING"
+
 	// Batch.
 	BatchBatchActions ActionType = "LT_BATCH_ACTIONS"
 )

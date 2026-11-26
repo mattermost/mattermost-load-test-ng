@@ -3,6 +3,8 @@
 
 package store
 
+import "github.com/mattermost/mattermost/server/public/model"
+
 // ThreadsReader is the read side of the threads slice. It is embedded in UserStore.
 // Selectors are added here only when a consumer outside memstore needs them.
 type ThreadsReader interface{}
@@ -10,3 +12,58 @@ type ThreadsReader interface{}
 // ThreadsWriter is the write side of the threads slice. It is embedded in MutableUserStore.
 // Reducers are added here only when a consumer outside memstore needs them.
 type ThreadsWriter interface{}
+
+// Payloads of the thread actions (Action.Data). See
+// W/reducers/entities/threads for their webapp counterparts.
+
+// ThreadReceived is the payload of RECEIVED_THREAD.
+type ThreadReceived struct {
+	Thread *ThreadResponseWrapped
+	TeamId string
+}
+
+// ThreadsReceived is the payload of RECEIVED_THREADS and RECEIVED_UNREAD_THREADS.
+type ThreadsReceived struct {
+	TeamId  string
+	Threads []*ThreadResponseWrapped
+}
+
+// ThreadCountsReceived is the payload of RECEIVED_THREAD_COUNTS.
+type ThreadCountsReceived struct {
+	TeamId string
+	Counts ThreadCounts
+}
+
+// ThreadReadChanged is the payload of READ_CHANGED_THREAD.
+type ThreadReadChanged struct {
+	Id                 string
+	TeamId             string
+	ChannelId          string
+	ChannelType        model.ChannelType
+	LastViewedAt       int64
+	PrevUnreadMentions int64
+	NewUnreadMentions  int64
+	PrevUnreadReplies  int64
+	NewUnreadReplies   int64
+	IsUrgent           bool
+}
+
+// ThreadFollowChanged is the payload of FOLLOW_CHANGED_THREAD.
+type ThreadFollowChanged struct {
+	Id        string
+	TeamId    string
+	Following bool
+}
+
+// AllTeamThreadsRead is the payload of ALL_TEAM_THREADS_READ.
+type AllTeamThreadsRead struct {
+	TeamId string
+}
+
+// ThreadCountsDecremented is the payload of DECREMENT_THREAD_COUNTS.
+type ThreadCountsDecremented struct {
+	TeamId      string
+	Replies     int64
+	Mentions    int64
+	ChannelType model.ChannelType
+}

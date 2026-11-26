@@ -55,23 +55,86 @@ func (r *reactionsState) removeFromPost(k reactionKey) {
 	r.byPost[k.postId] = slices.Delete(keys, i, i+1)
 }
 
+// removePost drops all the reactions of the post.
+func (r *reactionsState) removePost(postId string) {
+	for _, k := range r.byPost[postId] {
+		r.byKey.remove(k)
+	}
+	delete(r.byPost, postId)
+}
+
+// upsert stores the reaction. If the same reaction (post, user and emoji) is
+// already stored, it is updated in place instead of adding a duplicate.
+func (r *reactionsState) upsert(reaction *model.Reaction) {
+	k := reactionKey{reaction.PostId, reaction.UserId, reaction.EmojiName}
+	_, isStored := r.byKey.get(k)
+	if evictedKey, _, didEvict := r.byKey.upsert(k, reaction); didEvict {
+		r.removeFromPost(evictedKey)
+	}
+	if !isStored {
+		r.byPost[k.postId] = append(r.byPost[k.postId], k)
+	}
+}
+
 // SetReaction stores the given reaction.
 func (s *MemStore) SetReaction(reaction *model.Reaction) error {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	// If the same reaction (post, user and emoji) is already stored, it is
-	// updated in place instead of adding a duplicate.
-	k := reactionKey{reaction.PostId, reaction.UserId, reaction.EmojiName}
-	_, isStored := s.reactions.byKey.get(k)
-	if evictedKey, _, didEvict := s.reactions.byKey.upsert(k, reaction); didEvict {
-		s.reactions.removeFromPost(evictedKey)
-	}
-	if !isStored {
-		s.reactions.byPost[k.postId] = append(s.reactions.byPost[k.postId], k)
-	}
+	s.receivedReactionLocked(reaction)
 
 	return nil
+}
+
+// receivedReactionLocked handles RECEIVED_REACTION.
+func (s *MemStore) receivedReactionLocked(reaction *model.Reaction) {
+	if reaction == nil {
+		return
+	}
+	s.reactions.upsert(reaction)
+}
+
+// reactionDeletedLocked handles REACTION_DELETED. It is idempotent.
+func (s *MemStore) reactionDeletedLocked(reaction *model.Reaction) {
+	if reaction == nil {
+		return
+	}
+	k := reactionKey{reaction.PostId, reaction.UserId, reaction.EmojiName}
+	s.reactions.byKey.remove(k)
+	s.reactions.removeFromPost(k)
+}
+
+// postReceivedReactionsLocked replaces the reactions of a received post with
+// the ones in its metadata, like storeReactionsForPost in the posts reducer.
+func (s *MemStore) postReceivedReactionsLocked(post *model.Post) {
+	if post == nil || post.Metadata == nil || post.DeleteAt > 0 {
+		return
+	}
+	s.reactions.removePost(post.Id)
+	for _, reaction := range post.Metadata.Reactions {
+		if reaction != nil {
+			s.reactions.upsert(reaction)
+		}
+	}
+}
+
+// ReceivedReaction stores the reaction.
+// Handles RECEIVED_REACTION.
+func (s *MemStore) ReceivedReaction(reaction *model.Reaction) {
+	s.dispatchPostAction(store.PostsReceivedReaction, reaction)
+}
+
+// ReactionDeleted removes the reaction. Removing a missing one is a no-op.
+// Handles REACTION_DELETED.
+func (s *MemStore) ReactionDeleted(reaction *model.Reaction) {
+	s.dispatchPostAction(store.PostsReactionDeleted, reaction)
+}
+
+// ReactionsForPost returns the reactions of the post. It returns false if the
+// post has none.
+func (s *MemStore) ReactionsForPost(postId string) ([]model.Reaction, bool) {
+	reactions, _ := s.Reactions(postId)
+	return reactions, len(reactions) > 0
 }
 
 // Reactions returns the reactions for the specified post.
@@ -110,5 +173,37 @@ func (s *MemStore) DeleteReaction(reaction *model.Reaction) (bool, error) {
 
 // reactionsReducers returns the reducers of the slice by action type.
 func reactionsReducers() map[store.ActionType]reducerFn {
-	return map[store.ActionType]reducerFn{}
+	post := func(f func(s *MemStore, p *model.Post)) reducerFn {
+		return func(s *MemStore, a store.Action) {
+			if p, ok := a.Data.(*model.Post); ok {
+				f(s, p)
+			}
+		}
+	}
+	reaction := func(f func(s *MemStore, r *model.Reaction)) reducerFn {
+		return func(s *MemStore, a store.Action) {
+			if r, ok := a.Data.(*model.Reaction); ok {
+				f(s, r)
+			}
+		}
+	}
+	removePost := post(func(s *MemStore, p *model.Post) { s.reactions.removePost(p.Id) })
+	return map[store.ActionType]reducerFn{
+		store.PostsReceivedReaction: reaction((*MemStore).receivedReactionLocked),
+		store.PostsReactionDeleted:  reaction((*MemStore).reactionDeletedLocked),
+		store.PostsReceivedPost:     post((*MemStore).postReceivedReactionsLocked),
+		store.PostsReceivedNewPost:  post((*MemStore).postReceivedReactionsLocked),
+		store.PostsReceivedPosts: func(s *MemStore, a store.Action) {
+			if l, ok := a.Data.(*model.PostList); ok && l != nil {
+				for _, p := range l.Posts {
+					s.postReceivedReactionsLocked(p)
+				}
+			}
+		},
+		store.PostsPostDeleted: removePost,
+		store.PostsPostRemoved: removePost,
+		store.UsersLogoutSuccess: func(s *MemStore, _ store.Action) {
+			s.reactions.reset()
+		},
+	}
 }
