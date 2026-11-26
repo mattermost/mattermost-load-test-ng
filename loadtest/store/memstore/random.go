@@ -142,7 +142,24 @@ func (s *MemStore) RandomUser() (model.User, error) {
 	return s.randomUser()
 }
 
+// storedUsersLocked returns the stored users, in slot order. The caller holds
+// s.lock. The ringMap cannot hold nil entries.
+func (s *MemStore) storedUsersLocked() []*model.User {
+	users := make([]*model.User, 0, s.users.profiles.len())
+	s.users.profiles.each(func(_ string, u *model.User) bool {
+		users = append(users, u)
+		return true
+	})
+	return users
+}
+
 func (s *MemStore) randomUser() (model.User, error) {
+	return s.randomUserFrom(s.storedUsersLocked())
+}
+
+// randomUserFrom picks a random user other than the current one from users,
+// which must be the stored users as returned by storedUsersLocked.
+func (s *MemStore) randomUserFrom(users []*model.User) (model.User, error) {
 	// We check if the current user is present in the stored map of users.
 	// If so we increment by one minLen since we purposely skip the current user on selection.
 	// This is done to avoid spinning indefinitely in case the store holds only one
@@ -151,15 +168,9 @@ func (s *MemStore) randomUser() (model.User, error) {
 	if _, ok := s.users.profiles.get(s.user.Id); ok {
 		minLen++
 	}
-	if s.users.profiles.len() < minLen {
+	if len(users) < minLen {
 		return model.User{}, ErrLenMismatch
 	}
-
-	users := make([]*model.User, 0, s.users.profiles.len())
-	s.users.profiles.each(func(_ string, u *model.User) bool {
-		users = append(users, u)
-		return true
-	})
 
 	for {
 		user := users[rand.Intn(len(users))]
@@ -192,9 +203,10 @@ func (s *MemStore) RandomUsers(n int) ([]model.User, error) {
 		return nil, ErrLenMismatch
 	}
 
+	stored := s.storedUsersLocked()
 	users := make([]model.User, 0, n)
 	for len(users) < n {
-		u, err := s.randomUser()
+		u, err := s.randomUserFrom(stored)
 		if err != nil {
 			return nil, err
 		}

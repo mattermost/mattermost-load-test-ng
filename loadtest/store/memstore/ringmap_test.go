@@ -186,3 +186,66 @@ func BenchmarkRingMapUpsertSteadyState(b *testing.B) {
 		r.upsert(keys[i%len(keys)], v)
 	}
 }
+
+type rmPtrVal struct {
+	P *rmVal
+}
+
+func newPtrRing(t testing.TB, size int) *ringMap[string, rmPtrVal] {
+	r, err := newRingMap[string, rmPtrVal](size)
+	require.NoError(t, err)
+	// Like cloneThreadResponse: copy through the pointer, overwriting it in place.
+	r.copyFn = func(dst, src *rmPtrVal) {
+		if src.P == nil {
+			dst.P = nil
+			return
+		}
+		if dst.P == nil {
+			dst.P = &rmVal{}
+		}
+		*dst.P = *src.P
+	}
+	return r
+}
+
+func TestRingMapEvictedIsIndependentOfSlot(t *testing.T) {
+	r := newPtrRing(t, 2)
+	r.upsert("a", &rmPtrVal{P: &rmVal{N: 1}})
+	r.upsert("b", &rmPtrVal{P: &rmVal{N: 2}})
+
+	k, ev, did := r.upsert("c", &rmPtrVal{P: &rmVal{N: 3}})
+	require.True(t, did)
+	require.Equal(t, "a", k)
+	require.NotNil(t, ev.P)
+	require.Equal(t, 1, ev.P.N, "evicted value must not show the new value")
+	got, ok := r.get("c")
+	require.True(t, ok)
+	require.Equal(t, 3, got.P.N)
+	require.NotSame(t, got.P, ev.P)
+
+	// A new value without a pointer must not inherit the evicted one's.
+	_, _, did = r.upsert("d", &rmPtrVal{})
+	require.True(t, did)
+	got, ok = r.get("d")
+	require.True(t, ok)
+	require.Nil(t, got.P)
+}
+
+// The eviction order is only approximately FIFO after removals: a freed slot
+// keeps its place in the queue.
+func TestRingMapEvictsSlotAtCursorAfterRemove(t *testing.T) {
+	r := newTestRing(t, 3)
+	for _, k := range []string{"a", "b", "c"} {
+		r.upsert(k, &rmVal{})
+	}
+	r.remove("b")
+	_, _, did := r.upsert("d", &rmVal{}) // takes b's slot, no eviction
+	require.False(t, did)
+	k, _, did := r.upsert("e", &rmVal{})
+	require.True(t, did)
+	require.Equal(t, "a", k)
+	k, _, did = r.upsert("f", &rmVal{})
+	require.True(t, did)
+	require.Equal(t, "d", k) // documented: d sits at the cursor although c is older
+	require.Equal(t, 3, r.len())
+}

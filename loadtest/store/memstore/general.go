@@ -24,11 +24,11 @@ type generalState struct {
 	serverVersion semver.Version
 }
 
-// reset empties the slice (LOGOUT_SUCCESS).
+// reset empties the slice (LOGOUT_SUCCESS). featureFlags is kept on purpose, as
+// the old Clear() did; revisit it with the general slice in P3.
 func (g *generalState) reset() {
 	g.config = nil
 	g.clientConfig = map[string]string{}
-	g.featureFlags = nil
 	g.license = map[string]string{}
 }
 

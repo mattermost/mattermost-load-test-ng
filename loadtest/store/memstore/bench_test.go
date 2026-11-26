@@ -145,3 +145,28 @@ func BenchmarkChannelPosts(b *testing.B) {
 		require.NoError(b, err)
 	}
 }
+
+func BenchmarkChannelMembers(b *testing.B) {
+	s, channelIds := newBenchStore(b)
+	members := make(model.ChannelMembers, 0, 50)
+	for i := 0; i < 50; i++ {
+		members = append(members, model.ChannelMember{ChannelId: channelIds[0], UserId: model.NewId()})
+	}
+	require.NoError(b, s.SetChannelMembers(members))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, err := s.ChannelMembers(channelIds[0])
+		require.NoError(b, err)
+	}
+}
+
+func BenchmarkRandomChannelMember(b *testing.B) {
+	s, channelIds := newBenchStore(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, err := s.RandomChannelMember(channelIds[0])
+		require.NoError(b, err)
+	}
+}

@@ -4,9 +4,12 @@
 package memstore
 
 // ringMap is a bounded map whose values live in the pooled slots of a CQueue.
-// When it is full, inserting a new key evicts the oldest slot. Re-inserting an
+// When it is full, inserting a new key evicts the slot at the queue cursor,
+// which is the oldest slot as long as nothing was removed. Re-inserting an
 // existing key reuses its slot and never evicts anything. Removing a key frees
-// its slot, which is reused by the next insert, so capacity never shrinks.
+// its slot, which is reused by the next insert, so capacity never shrinks. A
+// reused slot keeps its original position in the queue, so after removals the
+// eviction order is only approximately FIFO: callers must not rely on it.
 //
 // It is not safe for concurrent use: callers hold the store lock.
 type ringMap[K comparable, V any] struct {
@@ -69,7 +72,7 @@ func (r *ringMap[K, V]) upsert(k K, v *V) (evictedKey K, evicted *V, didEvict bo
 			if old := r.keys[pos]; r.index[old] == pos {
 				delete(r.index, old)
 				evictedKey = old
-				r.scratch = *r.slots[pos]
+				r.snapshot(r.slots[pos])
 				evicted = &r.scratch
 				didEvict = true
 			}
@@ -81,6 +84,13 @@ func (r *ringMap[K, V]) upsert(k K, v *V) (evictedKey K, evicted *V, didEvict bo
 	r.used[pos] = true
 	r.index[k] = pos
 	return evictedKey, evicted, didEvict
+}
+
+// snapshot copies the value of a slot into r.scratch through the same path as
+// assign, so the snapshot shares no pointers with the slot, which is about to
+// be overwritten.
+func (r *ringMap[K, V]) snapshot(src *V) {
+	r.assign(&r.scratch, src)
 }
 
 // assign copies src into the slot dst.
@@ -119,7 +129,9 @@ func (r *ringMap[K, V]) len() int {
 }
 
 // each calls fn for every entry, in slot order, until it returns false. fn must
-// not modify the ringMap.
+// not modify the ringMap. The order is deterministic (unlike iterating a Go
+// map), so callers that take the first N entries are biased towards the oldest
+// slots; callers needing randomness must pick at random themselves.
 func (r *ringMap[K, V]) each(fn func(K, *V) bool) {
 	for pos, used := range r.used {
 		if used && !fn(r.keys[pos], r.slots[pos]) {

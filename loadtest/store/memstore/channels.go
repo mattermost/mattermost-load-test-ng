@@ -27,6 +27,10 @@ type channelsState struct {
 	// members holds the stored members of every channel, bounded by
 	// MaxStoredChannelMembers.
 	members *ringMap[channelMemberKey, model.ChannelMember]
+	// membersByChannel indexes the user ids of members by channel id, so that
+	// listing the members of a channel does not scan every stored member. It
+	// is kept in sync with members by upsertMember and removeMember.
+	membersByChannel map[string]map[string]struct{}
 	// views maps channel id -> timestamp of the last view. It is Go-only state.
 	views map[string]int64
 }
@@ -36,7 +40,7 @@ func newChannelsState(config *Config) (channelsState, error) {
 	if err != nil {
 		return channelsState{}, err
 	}
-	return channelsState{members: members}, nil
+	return channelsState{members: members, membersByChannel: map[string]map[string]struct{}{}}, nil
 }
 
 // reset empties the slice (LOGOUT_SUCCESS). The container is kept.
@@ -45,6 +49,7 @@ func (c *channelsState) reset() {
 	c.current = nil
 	c.stats = map[string]*model.ChannelStats{}
 	c.members.reset()
+	c.membersByChannel = map[string]map[string]struct{}{}
 	c.views = map[string]int64{}
 }
 
@@ -61,16 +66,46 @@ func (s *MemStore) myChannelMemberLocked(channelId string) (*model.ChannelMember
 	return s.channels.members.get(channelMemberKey{channelId, s.currentUserIdLocked()})
 }
 
+// upsertMember stores the member and updates the per-channel index, dropping
+// the entry of any member evicted to make room.
+func (c *channelsState) upsertMember(cm *model.ChannelMember) {
+	evictedKey, _, didEvict := c.members.upsert(channelMemberKey{cm.ChannelId, cm.UserId}, cm)
+	if didEvict {
+		c.unindexMember(evictedKey)
+	}
+	users := c.membersByChannel[cm.ChannelId]
+	if users == nil {
+		users = map[string]struct{}{}
+		c.membersByChannel[cm.ChannelId] = users
+	}
+	users[cm.UserId] = struct{}{}
+}
+
+// removeMember deletes the member and its entry in the per-channel index.
+func (c *channelsState) removeMember(channelId, userId string) {
+	k := channelMemberKey{channelId, userId}
+	c.members.remove(k)
+	c.unindexMember(k)
+}
+
+func (c *channelsState) unindexMember(k channelMemberKey) {
+	if users := c.membersByChannel[k.channelId]; users != nil {
+		delete(users, k.userId)
+		if len(users) == 0 {
+			delete(c.membersByChannel, k.channelId)
+		}
+	}
+}
+
 // channelMembersLocked returns the stored members of the given channel.
 // The caller holds s.lock.
 func (s *MemStore) channelMembersLocked(channelId string) model.ChannelMembers {
 	var members model.ChannelMembers
-	s.channels.members.each(func(k channelMemberKey, cm *model.ChannelMember) bool {
-		if k.channelId == channelId {
+	for userId := range s.channels.membersByChannel[channelId] {
+		if cm, ok := s.channels.members.get(channelMemberKey{channelId, userId}); ok {
 			members = append(members, *cm)
 		}
-		return true
-	})
+	}
 	return members
 }
 
@@ -210,7 +245,7 @@ func (s *MemStore) SetChannelMembers(channelMembers model.ChannelMembers) error 
 
 	for i := range channelMembers {
 		cm := &channelMembers[i]
-		s.channels.members.upsert(channelMemberKey{cm.ChannelId, cm.UserId}, cm)
+		s.channels.upsertMember(cm)
 	}
 
 	return nil
@@ -241,7 +276,7 @@ func (s *MemStore) SetChannelMember(channelId string, channelMember *model.Chann
 		return errors.New("memstore: channelMember is not valid")
 	}
 
-	s.channels.members.upsert(channelMemberKey{channelId, channelMember.UserId}, channelMember)
+	s.channels.upsertMember(channelMember)
 
 	return nil
 }
@@ -263,7 +298,7 @@ func (s *MemStore) RemoveChannelMember(channelId string, userId string) error {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	s.channels.members.remove(channelMemberKey{channelId, userId})
+	s.channels.removeMember(channelId, userId)
 	return nil
 }
 

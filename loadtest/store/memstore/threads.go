@@ -126,6 +126,8 @@ func cloneThreadResponse(src *store.ThreadResponseWrapped, dst *store.ThreadResp
 			dst.Post = &model.Post{}
 		}
 		src.Post.ShallowCopy(dst.Post)
+	} else {
+		dst.Post = nil
 	}
 	dst.UnreadReplies = src.UnreadReplies
 	dst.UnreadMentions = src.UnreadMentions

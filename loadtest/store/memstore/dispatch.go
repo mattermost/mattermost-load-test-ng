@@ -56,7 +56,8 @@ func (s *MemStore) Dispatch(a store.Action) {
 	s.dispatchLocked(a)
 }
 
-// BatchActions is the equivalent of BATCH_ACTIONS: it runs all the given
+// BatchActions is the equivalent of BATCH_ACTIONS (also reachable by dispatching
+// an action of type store.BatchBatchActions holding a []store.Action): it runs all the given
 // actions in order, holding the lock once.
 func (s *MemStore) BatchActions(as ...store.Action) {
 	s.lock.Lock()
@@ -69,6 +70,17 @@ func (s *MemStore) BatchActions(as ...store.Action) {
 
 // dispatchLocked runs the reducers of the action. The caller holds s.lock.
 func (s *MemStore) dispatchLocked(a store.Action) {
+	if a.Type == store.BatchBatchActions {
+		switch as := a.Data.(type) {
+		case []store.Action:
+			for _, sub := range as {
+				s.dispatchLocked(sub)
+			}
+		case store.Action:
+			s.dispatchLocked(as)
+		}
+		return
+	}
 	for _, fn := range reducerTable[a.Type] {
 		fn(s, a)
 	}
