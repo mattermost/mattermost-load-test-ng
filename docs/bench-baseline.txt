@@ -1,0 +1,67 @@
+Seed value is: 1795710230
+goos: linux
+goarch: amd64
+pkg: github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore
+cpu: Intel(R) Core(TM) Ultra 7 165H
+BenchmarkSetPost-22                 	 6377938	       176.3 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6116614	       181.3 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 5893386	       190.2 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6156962	       184.4 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6461937	       183.6 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6244533	       180.6 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6092322	       182.5 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6449803	       184.2 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6202083	       181.8 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetPost-22                 	 6212396	       182.0 ns/op	       1 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   50434	     23428 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   51502	     23448 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   51112	     23512 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   50098	     23806 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   50398	     23335 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   48393	     23526 ns/op	      19 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   50566	     24043 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   50271	     23701 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   51781	     23733 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetUsers-22                	   51948	     23071 ns/op	      18 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9061963	       132.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9350529	       129.7 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 8652346	       128.5 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9116449	       131.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9127519	       129.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9166105	       130.6 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9209116	       129.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9109326	       132.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9116126	       129.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSetStatus-22               	 9032524	       131.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRandomPostForChannel-22    	    6016	    205103 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5822	    207832 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5320	    207196 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    6086	    206069 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5966	    207154 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5064	    206535 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5742	    207147 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5571	    208334 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5224	    208060 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomPostForChannel-22    	    5829	    212771 ns/op	    9632 B/op	       8 allocs/op
+BenchmarkRandomChannel-22           	   82432	     13683 ns/op	    2138 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   85887	     13748 ns/op	    2140 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   84210	     13326 ns/op	    2138 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   84412	     13657 ns/op	    2143 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   84890	     13734 ns/op	    2141 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   84999	     13671 ns/op	    2141 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   87855	     13274 ns/op	    2140 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   85872	     13769 ns/op	    2140 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   85682	     13557 ns/op	    2136 B/op	       6 allocs/op
+BenchmarkRandomChannel-22           	   82419	     13853 ns/op	    2143 B/op	       6 allocs/op
+BenchmarkChannelPosts-22            	    4770	    260008 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    5205	    246456 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4764	    251416 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4683	    243608 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4669	    241426 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    5137	    251871 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4611	    245918 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4537	    256694 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4610	    242114 ns/op	   74816 B/op	     206 allocs/op
+BenchmarkChannelPosts-22            	    4972	    246972 ns/op	   74816 B/op	     206 allocs/op
+PASS
+ok  	github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore	84.614s

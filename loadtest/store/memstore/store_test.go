@@ -881,3 +881,144 @@ func TestCPAValues(t *testing.T) {
 		require.Equal(t, expected, actual)
 	})
 }
+
+func TestUsersIdsForPostsIds(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.SetPost(&model.Post{Id: "p1", UserId: "u1"}))
+	require.NoError(t, s.SetPost(&model.Post{Id: "p2", UserId: "u2"}))
+	require.NoError(t, s.SetPost(&model.Post{Id: "p3", UserId: "u1"}))
+
+	ids, err := s.UsersIdsForPostsIds([]string{"p1", "p2", "p3", "missing"})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"u1", "u2"}, ids)
+
+	ids, err = s.UsersIdsForPostsIds(nil)
+	require.NoError(t, err)
+	require.Empty(t, ids)
+}
+
+func TestSetReusesSlotOnReSet(t *testing.T) {
+	config := &Config{}
+	config.SetDefaults()
+	config.MaxStoredPosts = 3
+	config.MaxStoredUsers = 3
+	config.MaxStoredStatuses = 3
+	config.MaxStoredChannelMembers = 3
+	config.MaxStoredThreads = 3
+	s, err := New(config)
+	require.NoError(t, err)
+
+	ids := []string{"a", "b", "a", "a", "c"}
+
+	t.Run("posts", func(t *testing.T) {
+		for _, id := range ids {
+			require.NoError(t, s.SetPost(&model.Post{Id: id}))
+		}
+		require.Len(t, s.posts, 3)
+	})
+
+	t.Run("users", func(t *testing.T) {
+		for _, id := range ids {
+			require.NoError(t, s.SetUsers([]*model.User{{Id: id}}))
+		}
+		require.Len(t, s.users, 3)
+	})
+
+	t.Run("statuses", func(t *testing.T) {
+		for _, id := range ids {
+			require.NoError(t, s.SetStatus(id, &model.Status{UserId: id}))
+		}
+		require.Len(t, s.statuses, 3)
+	})
+
+	t.Run("channel member", func(t *testing.T) {
+		for _, id := range ids {
+			require.NoError(t, s.SetChannelMember("ch", &model.ChannelMember{ChannelId: "ch", UserId: id}))
+		}
+		require.Len(t, s.channelMembers["ch"], 3)
+	})
+
+	t.Run("channel members", func(t *testing.T) {
+		s.Clear()
+		for _, id := range ids {
+			require.NoError(t, s.SetChannelMembers(model.ChannelMembers{{ChannelId: "ch", UserId: id}}))
+		}
+		require.Len(t, s.channelMembers["ch"], 3)
+	})
+
+	t.Run("threads", func(t *testing.T) {
+		for _, id := range ids {
+			require.NoError(t, s.SetThread(&store.ThreadResponseWrapped{ThreadResponse: model.ThreadResponse{PostId: id}}))
+		}
+		require.Len(t, s.threads, 3)
+	})
+}
+
+func TestReactionsBounds(t *testing.T) {
+	config := &Config{}
+	config.SetDefaults()
+	config.MaxStoredReactions = 3
+	s, err := New(config)
+	require.NoError(t, err)
+
+	t.Run("duplicates", func(t *testing.T) {
+		r := &model.Reaction{UserId: "u", PostId: "p", EmojiName: "e"}
+		require.NoError(t, s.SetReaction(r))
+		require.NoError(t, s.SetReaction(r))
+		rs, err := s.Reactions("p")
+		require.NoError(t, err)
+		require.Len(t, rs, 1)
+	})
+
+	t.Run("eviction from the middle of a list", func(t *testing.T) {
+		s.Clear()
+		for _, e := range []string{"1", "2", "3"} {
+			require.NoError(t, s.SetReaction(&model.Reaction{UserId: "u", PostId: "p", EmojiName: e}))
+		}
+		// The oldest slot is evicted even though it is the first of the list.
+		require.NoError(t, s.SetReaction(&model.Reaction{UserId: "u", PostId: "q", EmojiName: "4"}))
+		rs, err := s.Reactions("p")
+		require.NoError(t, err)
+		require.Len(t, rs, 2)
+		for _, r := range rs {
+			require.NotEqual(t, "1", r.EmojiName)
+		}
+		rs, err = s.Reactions("q")
+		require.NoError(t, err)
+		require.Len(t, rs, 1)
+	})
+}
+
+func TestFileInfoForPostNilMetadata(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.SetPost(&model.Post{Id: "p"}))
+	files, err := s.FileInfoForPost("p")
+	require.NoError(t, err)
+	require.Empty(t, files)
+
+	_, err = s.FileInfoForPost("missing")
+	require.ErrorIs(t, err, ErrPostNotFound)
+}
+
+func TestGetCPAFieldsReturnsCopy(t *testing.T) {
+	s := newStore(t)
+	require.NoError(t, s.SetCPAFields([]*model.PropertyField{{ID: "a"}, {ID: "b"}}))
+	fields := s.GetCPAFields()
+	fields[0] = &model.PropertyField{ID: "changed"}
+	require.Equal(t, "a", s.GetCPAFields()[0].ID)
+}
+
+func TestConfigNil(t *testing.T) {
+	s := newStore(t)
+	require.NotPanics(t, func() {
+		require.Equal(t, model.Config{}, s.Config())
+	})
+}
+
+func TestConfigIsValidReactions(t *testing.T) {
+	config := &Config{}
+	config.SetDefaults()
+	require.NoError(t, config.IsValid())
+	config.MaxStoredReactions = 0
+	require.Error(t, config.IsValid())
+}

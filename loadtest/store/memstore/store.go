@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -235,6 +236,9 @@ func (s *MemStore) FeatureFlags() map[string]bool {
 func (s *MemStore) Config() model.Config {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
+	if s.config == nil {
+		return model.Config{}
+	}
 	return *s.config
 }
 
@@ -337,7 +341,10 @@ func (s *MemStore) FileInfoForPost(postId string) ([]*model.FileInfo, error) {
 	if postId == "" {
 		return nil, errors.New("memstore: postId should not be empty")
 	}
-	if post, ok := s.posts[postId]; ok && post.Metadata != nil {
+	if post, ok := s.posts[postId]; ok {
+		if post.Metadata == nil {
+			return nil, nil
+		}
 		return post.Metadata.Files, nil
 	}
 	return nil, ErrPostNotFound
@@ -398,9 +405,9 @@ func (s *MemStore) PostsIdsSince(ts int64) ([]string, error) {
 func (s *MemStore) UsersIdsForPostsIds(postIds []string) ([]string, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
-	var users map[string]bool
+	users := map[string]bool{}
 	for _, postId := range postIds {
-		if post, ok := s.posts[postId]; ok && users[post.UserId] {
+		if post, ok := s.posts[postId]; ok {
 			users[post.UserId] = true
 		}
 	}
@@ -433,9 +440,14 @@ func (s *MemStore) SetPost(post *model.Post) error {
 	// We get an element from the queue and check if we have it in the map and
 	// if it points to the same memory location. If so, we delete it since it means the queue is full.
 	// This is done to keep the data pointed by the map consistent with the data stored in the queue.
-	p := s.postsQueue.Get()
-	if pp, ok := s.posts[p.Id]; ok && pp == p {
-		delete(s.posts, p.Id)
+	// If the post is already stored, its slot is reused so that no other
+	// element is evicted and no slot is left dead.
+	p, ok := s.posts[post.Id]
+	if !ok {
+		p = s.postsQueue.Get()
+		if pp, ok := s.posts[p.Id]; ok && pp == p {
+			delete(s.posts, p.Id)
+		}
 	}
 	post.ShallowCopy(p)
 	s.posts[post.Id] = p
@@ -679,10 +691,14 @@ func (s *MemStore) SetChannelMembers(channelMembers model.ChannelMembers) error 
 		// We get an element from the queue and check if we have it in the map and
 		// if it points to the same memory location. If so, we delete it since it means the queue is full.
 		// This is done to keep the data pointed by the map consistent with the data stored in the queue.
-		c := s.channelMembersQueue.Get()
-		if s.channelMembers[c.ChannelId] != nil {
-			if cc, ok := s.channelMembers[c.ChannelId][c.UserId]; ok && cc == c {
-				delete(s.channelMembers[c.ChannelId], c.UserId)
+		// If the member is already stored, its slot is reused.
+		c, ok := s.channelMembers[cm.ChannelId][cm.UserId]
+		if !ok {
+			c = s.channelMembersQueue.Get()
+			if s.channelMembers[c.ChannelId] != nil {
+				if cc, ok := s.channelMembers[c.ChannelId][c.UserId]; ok && cc == c {
+					delete(s.channelMembers[c.ChannelId], c.UserId)
+				}
 			}
 		}
 		*c = *cm
@@ -724,10 +740,14 @@ func (s *MemStore) SetChannelMember(channelId string, channelMember *model.Chann
 	// We get an element from the queue and check if we have it in the map and
 	// if it points to the same memory location. If so, we delete it since it means the queue is full.
 	// This is done to keep the data pointed by the map consistent with the data stored in the queue.
-	cm := s.channelMembersQueue.Get()
-	if s.channelMembers[cm.ChannelId] != nil {
-		if cc, ok := s.channelMembers[cm.ChannelId][cm.UserId]; ok && cc == cm {
-			delete(s.channelMembers[cm.ChannelId], cm.UserId)
+	// If the member is already stored, its slot is reused.
+	cm, ok := s.channelMembers[channelId][channelMember.UserId]
+	if !ok {
+		cm = s.channelMembersQueue.Get()
+		if s.channelMembers[cm.ChannelId] != nil {
+			if cc, ok := s.channelMembers[cm.ChannelId][cm.UserId]; ok && cc == cm {
+				delete(s.channelMembers[cm.ChannelId], cm.UserId)
+			}
 		}
 	}
 
@@ -833,10 +853,25 @@ func (s *MemStore) SetReaction(reaction *model.Reaction) error {
 	// We get an element from the queue and check if we have it in the map and
 	// if it points to the same memory location. If so, we delete it since it means the queue is full.
 	// This is done to keep the data pointed by the map consistent with the data stored in the queue.
+	// If the same reaction (post, user and emoji) is already stored, it is
+	// updated in place instead of adding a duplicate.
+	for _, r := range s.reactions[reaction.PostId] {
+		if r.UserId == reaction.UserId && r.EmojiName == reaction.EmojiName {
+			*r = *reaction
+			return nil
+		}
+	}
+
 	r := s.reactionsQueue.Get()
-	if rs, ok := s.reactions[r.PostId]; ok && rs[len(s.reactions[r.PostId])-1] == r {
-		rs[len(s.reactions[r.PostId])-1] = nil
-		s.reactions[r.PostId] = rs[:len(rs)-1]
+	// The evicted reaction can be at any position of its post's list.
+	if rs, ok := s.reactions[r.PostId]; ok {
+		for i, rr := range rs {
+			if rr == r {
+				s.reactions[r.PostId] = append(rs[:i], rs[i+1:]...)
+				rs[len(rs)-1] = nil // Allow element to be garbage collected.
+				break
+			}
+		}
 	}
 
 	*r = *reaction
@@ -850,7 +885,7 @@ func (s *MemStore) Reactions(postId string) ([]model.Reaction, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	reactions := make([]model.Reaction, 0, len(s.reactions))
+	reactions := make([]model.Reaction, 0, len(s.reactions[postId]))
 	for _, reaction := range s.reactions[postId] {
 		reactions = append(reactions, *reaction)
 	}
@@ -918,9 +953,13 @@ func (s *MemStore) SetUsers(users []*model.User) error {
 		// We get an element from the queue and check if we have it in the map and
 		// if it points to the same memory location. If so, we delete it since it means the queue is full.
 		// This is done to keep the data pointed by the map consistent with the data stored in the queue.
-		u := s.usersQueue.Get()
-		if uu, ok := s.users[u.Id]; ok && uu == u {
-			delete(s.users, u.Id)
+		// If the user is already stored, its slot is reused.
+		u, ok := s.users[user.Id]
+		if !ok {
+			u = s.usersQueue.Get()
+			if uu, ok := s.users[u.Id]; ok && uu == u {
+				delete(s.users, u.Id)
+			}
 		}
 
 		*u = *user
@@ -966,9 +1005,13 @@ func (s *MemStore) SetStatus(userId string, status *model.Status) error {
 	// We get an element from the queue and check if we have it in the map and
 	// if it points to the same memory location. If so, we delete it since it means the queue is full.
 	// This is done to keep the data pointed by the map consistent with the data stored in the queue.
-	st := s.statusesQueue.Get()
-	if ss, ok := s.statuses[st.UserId]; ok && ss == st {
-		delete(s.statuses, st.UserId)
+	// If the status is already stored, its slot is reused.
+	st, ok := s.statuses[userId]
+	if !ok {
+		st = s.statusesQueue.Get()
+		if ss, ok := s.statuses[st.UserId]; ok && ss == st {
+			delete(s.statuses, st.UserId)
+		}
 	}
 
 	*st = *status
@@ -1065,9 +1108,13 @@ func (s *MemStore) SetThread(thread *store.ThreadResponseWrapped) error {
 	// We get an element from the queue and check if we have it in the map and
 	// if it points to the same memory location. If so, we delete it since it means the queue is full.
 	// This is done to keep the data pointed by the map consistent with the data stored in the queue.
-	t := s.threadsQueue.Get()
-	if tt, ok := s.threads[t.PostId]; ok && tt == t {
-		delete(s.threads, t.PostId)
+	// If the thread is already stored, its slot is reused.
+	t, ok := s.threads[thread.PostId]
+	if !ok {
+		t = s.threadsQueue.Get()
+		if tt, ok := s.threads[t.PostId]; ok && tt == t {
+			delete(s.threads, t.PostId)
+		}
 	}
 	cloneThreadResponse(thread, t)
 	s.threads[thread.PostId] = t
@@ -1478,7 +1525,7 @@ func (s *MemStore) GetCPAFields() []*model.PropertyField {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	return s.customAttributeFields
+	return slices.Clone(s.customAttributeFields)
 }
 
 func (s *MemStore) SetCPAValues(userID string, values map[string]json.RawMessage) error {

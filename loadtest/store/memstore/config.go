@@ -40,6 +40,10 @@ func (c *Config) IsValid() error {
 		return errors.New("MaxStoredThreads should be > 0")
 	}
 
+	if c.MaxStoredReactions <= 0 {
+		return errors.New("MaxStoredReactions should be > 0")
+	}
+
 	return nil
 }
 
