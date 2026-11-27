@@ -76,6 +76,20 @@ the bounded-vs-unbounded distinction used below.
    Whatever Prometheus stack you already run against your cluster is fine — this tool
    only needs a URL it can send PromQL queries to.
 
+   One thing that's easy to miss: the `local-k8s` profile's `loadtest_*` queries
+   (client-side request duration, client errors, timeouts) come from `ltapi`'s own
+   `/metrics` endpoint — the **same port `ltapi` listens on** (default `4000`), not
+   from anything inside your cluster. If your agents run outside the cluster (as
+   recommended — see [Step 1](#step-1--get-the-tool-onto-a-host-that-can-reach-mattermost)),
+   Prometheus needs a scrape target pointed at that agent host:port too, or those
+   queries will just come back empty. The `mattermost_*` queries don't need this —
+   they're scraped from Mattermost itself, which your existing monitoring already
+   covers. This matters most if you plan to actually look at the `loadtest_*` queries
+   in Grafana, or flip one of them to `"Alert": true` for an unbounded test (see
+   [Bounded vs. unbounded](#bounded-vs-unbounded-what-youll-actually-run)) — for a
+   bounded test with every query's `Alert` left `false`, it has no effect on the run
+   itself.
+
 ## One URL, any number of app replicas (or nodes)
 
 A question that comes up often: *"If I have multiple Mattermost app pods/nodes behind
@@ -87,6 +101,24 @@ of your app replicas — exactly the same URL a real end user's browser would us
 Mattermost's own clustering handles spreading simulated users' requests and
 WebSocket connections across however many app replicas are behind that URL; the
 load-test tool never needs to know about individual pods/nodes.
+
+### A caveat about `kubectl port-forward`
+
+If your cluster isn't otherwise reachable, `kubectl port-forward svc/mattermost ...`
+is the easiest way to get *a* URL to point at — but it's a single local tunnel, not a
+real load-balanced path, and in testing it measurably dropped a slice of concurrent
+connections before they ever reached Mattermost (visible as `not connected` errors in
+`ltagent.log`, with nothing logged server-side for that user at all — i.e. the
+request never arrived). It was fine for the few-user sanity check in
+[Step 4](#step-4--sanity-check-connectivity-with-a-tiny-run), but became a real
+source of noise once concurrency went into double digits. For
+[Step 5](#step-5--run-the-bounded-test)'s actual bounded run, prefer a real network
+path if one exists — a `NodePort`/`LoadBalancer` Service, or the ingress hostname
+reachable directly over your network — and treat `port-forward` as a fallback only.
+If you do have to use it and see `not connected` errors, check whether the
+corresponding login ever shows up in Mattermost's own server logs before assuming
+it's a Mattermost-side problem; if it never arrived, that's the tunnel dropping it,
+not the server.
 
 ## Step 1 — Get the tool onto a host that can reach Mattermost
 
@@ -155,8 +187,12 @@ go run ./cmd/ltagent init
 ```
 
 This creates the teams/channels described in `InstanceConfiguration` for simulated
-users to join. It's a one-time step per target instance (re-running it is safe but
-unnecessary).
+users to join. It's meant to be a one-time step per target instance — running it
+repeatedly against the same long-lived instance keeps adding new users to the same
+small number of teams, and will eventually run into Mattermost's default 50-members-
+per-team cap (see [Troubleshooting](#troubleshooting) for what that looks like). If
+you do need fresh test data, either raise `InstanceConfiguration.NumTeams` first, or
+start from a clean database.
 
 ## Step 4 — Sanity-check connectivity with a tiny run
 
@@ -279,6 +315,20 @@ including how to pick a stable (non-ramp-up) time window.
   the Mattermost instance (`curl <ServerURL:metrics-port>/metrics` should return
   `mattermost_*` lines), and that your Prometheus is actually scraping that endpoint
   (check its `/targets` page).
+- **`not connected` errors in `ltagent.log`, with users never getting a `user_id`
+  logged**: see [the `kubectl port-forward` caveat](#a-caveat-about-kubectl-port-forward)
+  above — this is almost always the tunnel dropping a connection before it reaches
+  Mattermost, not a Mattermost problem. Confirm by checking whether the matching
+  login request shows up at all in Mattermost's own server logs.
+- **`Unable to create the new team membership because the team has reached its
+  maximum capacity`**, or the related **`weights frequency sum cannot be zero`**
+  error from `joinTeam`: your simulated users have filled every team up to
+  Mattermost's default 50-members-per-team limit — typically from running
+  `ltagent init` or bounded tests repeatedly against the same instance (see
+  [Step 3](#step-3--seed-initial-data)). Either raise
+  `InstanceConfiguration.NumTeams` so there's enough team capacity for
+  `MaxActiveUsers`, raise `TeamSettings.MaxUsersPerTeam` on the Mattermost instance
+  itself, or start the test against a clean database.
 - For anything else, see the general [`faq.md`](faq.md#troubleshooting) and increase
   `LogSettings.FileLevel` to `"DEBUG"` in `config.json` for more detail in
   `ltagent.log`.
