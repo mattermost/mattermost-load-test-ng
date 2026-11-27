@@ -5,3 +5,4 @@ This directory contains sets of configuration templates that we use in different
 - [Performance comparison](./perfcomp): configuration used for regression testing of new Mattermost releases. The results of these runs can be found in the [`performance-reports` repository](https://github.com/mattermost/performance-reports/tree/main/performance-comparisons).
 - [CI](./ci): configuration template used by Mattermost's CI pipeline to run automated load-test comparisons in pull requests.
 - [Browser load testing](./browser): configuration used for the monthly browser load testing cadence.
+- [Self-managed / Kubernetes](./local-k8s): starter configuration for load-testing a Mattermost instance you've already deployed yourself (e.g. Kubernetes), without this repo's Terraform/AWS deployer. See [`docs/non_aws_loadtest.md`](../../docs/non_aws_loadtest.md).

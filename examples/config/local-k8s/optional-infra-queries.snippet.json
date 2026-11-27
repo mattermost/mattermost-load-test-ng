@@ -1,0 +1,42 @@
+[
+  {
+    "Description": "CPU utilization - Average across Mattermost app nodes (node-exporter)",
+    "Legend": "Percent",
+    "Query": "100 - 100 * avg(irate(node_cpu_seconds_total{instance=~\"REPLACE_WITH_YOUR_APP_NODE_LABEL_REGEX\",mode=\"idle\"}[5m]))",
+    "Threshold": 80,
+    "MinIntervalSec": 60,
+    "Alert": false
+  },
+  {
+    "Description": "Memory utilization - Average across Mattermost app nodes (node-exporter)",
+    "Legend": "Percent",
+    "Query": "100 - 100 * avg(node_memory_MemAvailable_bytes{instance=~\"REPLACE_WITH_YOUR_APP_NODE_LABEL_REGEX\"} / node_memory_MemTotal_bytes{instance=~\"REPLACE_WITH_YOUR_APP_NODE_LABEL_REGEX\"})",
+    "Threshold": 80,
+    "MinIntervalSec": 60,
+    "Alert": false
+  },
+  {
+    "Description": "Percentage of TCP retransmissions on Mattermost app nodes (node-exporter)",
+    "Legend": "Percent",
+    "Query": "(avg(rate(node_netstat_Tcp_RetransSegs{instance=~\"REPLACE_WITH_YOUR_APP_NODE_LABEL_REGEX\"}[1m])) / avg(rate(node_netstat_Tcp_OutSegs{instance=~\"REPLACE_WITH_YOUR_APP_NODE_LABEL_REGEX\"}[1m]))) * 100",
+    "Threshold": 0.5,
+    "MinIntervalSec": 60,
+    "Alert": false
+  },
+  {
+    "Description": "CPU usage - Mattermost app pods, as a percentage of their CPU limit (cAdvisor + kube-state-metrics, if node-exporter is not deployed)",
+    "Legend": "Percent",
+    "Query": "100 * sum(rate(container_cpu_usage_seconds_total{namespace=\"REPLACE_WITH_YOUR_NAMESPACE\", pod=~\"REPLACE_WITH_YOUR_APP_POD_REGEX\", container!=\"\"}[5m])) / sum(kube_pod_container_resource_limits{namespace=\"REPLACE_WITH_YOUR_NAMESPACE\", pod=~\"REPLACE_WITH_YOUR_APP_POD_REGEX\", resource=\"cpu\"})",
+    "Threshold": 80,
+    "MinIntervalSec": 60,
+    "Alert": false
+  },
+  {
+    "Description": "Memory usage - Mattermost app pods, as a percentage of their memory limit (cAdvisor + kube-state-metrics, if node-exporter is not deployed)",
+    "Legend": "Percent",
+    "Query": "100 * sum(container_memory_working_set_bytes{namespace=\"REPLACE_WITH_YOUR_NAMESPACE\", pod=~\"REPLACE_WITH_YOUR_APP_POD_REGEX\", container!=\"\"}) / sum(kube_pod_container_resource_limits{namespace=\"REPLACE_WITH_YOUR_NAMESPACE\", pod=~\"REPLACE_WITH_YOUR_APP_POD_REGEX\", resource=\"memory\"})",
+    "Threshold": 80,
+    "MinIntervalSec": 60,
+    "Alert": false
+  }
+]
