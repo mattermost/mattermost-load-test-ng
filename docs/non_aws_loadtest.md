@@ -21,6 +21,12 @@ If you haven't already, skim [`coordinator.md`](coordinator.md) and
 [`faq.md`](faq.md) to get familiar with the coordinator/agent/controller vocabulary and
 the bounded-vs-unbounded distinction used below.
 
+> **In a hurry?** [`examples/config/local-k8s`](../examples/config/local-k8s) has a
+> `quickstart.sh` that does Steps 2-5 below for you — fill in five values and run one
+> script. This guide is the step-by-step version of the same thing: worth reading at
+> least once so you know what each step is actually doing and how to fix it when it
+> doesn't go as planned.
+
 ## How this differs from the AWS/Terraform workflow
 
 | | Terraform/AWS workflow | This workflow |
