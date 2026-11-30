@@ -63,7 +63,7 @@ Percentage is the percentage of controllers that should run with the specified r
 *string*
 
 An optional MM server version to use when running actions (e.g. `10.11.0`).
-This value overrides the actual server version. If left empty, the one returned by the server is used instead.
+This value overrides the actual server version. If the effective version (the override, or the one returned by the server if left empty) is lower than the minimum supported version (10.11.0), the `simulative` controller refuses to start and reports a failure.
 
 ## InstanceConfiguration
 
