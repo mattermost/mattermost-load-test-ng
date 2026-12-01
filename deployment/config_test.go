@@ -302,7 +302,7 @@ func TestClusterSubnetIDs(t *testing.T) {
 		// The bug that prompted this was that we declared String with a
 		// pointer receiver, in which case fmt never calls the String method.
 		// Hence the explicit test to use fmt, and the need to skip the linter
-		//nolint:gosimple
+		//nolint:staticcheck
 		actual := fmt.Sprintf("%s", cfg.ClusterSubnetIDs)
 		require.Equal(t, expected, actual)
 	})

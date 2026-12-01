@@ -96,7 +96,7 @@ verify-gomod: ## Run go mod verify.
 check-style: golangci-lint validate-json-configs validate-example-configs ## Check the style of the code.
 
 golangci-lint:
-	$(GO) install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64
+	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 	@echo Running golangci-lint
 	$(GOBIN)/golangci-lint run ./...
