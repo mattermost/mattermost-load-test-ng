@@ -257,6 +257,16 @@ func (lt *LoadTester) Status() *Status {
 	numErrors := atomic.LoadInt64(&lt.status.NumErrors)
 	numStopped := atomic.LoadInt64(&lt.status.NumUsersStopped)
 
+	// The capacity is only reported while running, when the coordinator adds
+	// users.
+	var maxUsers int
+	if lt.status.State == Running {
+		maxUsers = lt.config.UsersConfiguration.MaxActiveUsers
+		if lt.isBrowserAgent {
+			maxUsers = lt.config.UsersConfiguration.MaxActiveBrowserUsers
+		}
+	}
+
 	return &Status{
 		State:           lt.status.State,
 		NumUsers:        lt.status.NumUsers,
@@ -264,6 +274,7 @@ func (lt *LoadTester) Status() *Status {
 		NumUsersRemoved: lt.status.NumUsersRemoved,
 		NumUsersStopped: numStopped,
 		NumErrors:       numErrors,
+		MaxUsers:        int64(maxUsers),
 		StartTime:       lt.status.StartTime,
 	}
 }

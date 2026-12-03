@@ -22,6 +22,7 @@ import (
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/accesscontrol"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/browsercontroller"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/clustercontroller"
@@ -148,6 +149,7 @@ func (a *api) createLoadAgentHandler(w http.ResponseWriter, r *http.Request) {
 			Message: "load-test agent creation failed",
 			Error:   fmt.Sprintf("could not create agent: %s", err),
 		})
+		return
 	}
 
 	lt, err := loadtest.New(&ltConfig, newC, a.agentLog, isBAInstance)
@@ -420,11 +422,44 @@ func NewControllerWrapper(config *loadtest.Config, controllerConfig interface{},
 		modAdmins = int(1 / config.UsersConfiguration.PercentOfUsersAreAdmin)
 	}
 
+	// With ExistingUsersOnly, the users only log in as the users listed in
+	// the credentials file, prepared by ltctl deployment test-data. Browser
+	// agents don't support it.
+	existingUsersOnly := config.UsersConfiguration.ExistingUsersOnly && !isBrowserAgentInstance
+	if existingUsersOnly {
+		if len(creds) == 0 {
+			return nil, errors.New("UsersConfiguration.ExistingUsersOnly requires the credentials of the users to log in as in UsersConfiguration.UsersFilePath: run ltctl deployment test-data")
+		}
+		limitActiveUsers(&config.UsersConfiguration, len(creds))
+		// Only the users in the credentials file are simulated, which
+		// excludes system admins.
+		modAdmins = 0
+		if sc, ok := controllerConfig.(*simulcontroller.Config); ok {
+			scCopy := *sc
+			scCopy.ExistingUsersOnly = true
+			controllerConfig = &scCopy
+		}
+	}
+
 	err = createCustomEmoji(config)
 	if err != nil {
 		return nil, fmt.Errorf("error creating custom emoji from config: %w", err)
 	}
 	mlog.Info("Custom emoji created")
+
+	// The generative controller is used to generate the initial data, which
+	// we don't want to be restricted by the policies.
+	// With ExistingUsersOnly, ltctl deployment test-data sets up everything,
+	// including the user attribute values, so the agent only checks the setup:
+	// writing any user attribute would make the server refresh its attribute
+	// views outside of its periodic refresh.
+	var acManager *accesscontrol.Manager
+	if config.AccessControlConfiguration.Enable && config.UserControllerConfiguration.Type != loadtest.UserControllerGenerative {
+		acManager, err = setupAccessControl(config, existingUsersOnly)
+		if err != nil {
+			return nil, fmt.Errorf("error setting up access control: %w", err)
+		}
+	}
 
 	return func(id int, status chan<- control.UserStatus) (control.UserController, error) {
 		id += userOffset
@@ -434,7 +469,16 @@ func NewControllerWrapper(config *loadtest.Config, controllerConfig interface{},
 		password := "testPass123$"
 		authenticationType := userentity.AuthenticationTypeMattermost
 
-		if modAdmins > 0 && id%modAdmins == 0 {
+		if existingUsersOnly {
+			cred, err := existingUserCredentials(creds, id)
+			if err != nil {
+				return nil, err
+			}
+			username = cred.username
+			email = cred.email
+			password = cred.password
+			authenticationType = cred.authService
+		} else if modAdmins > 0 && id%modAdmins == 0 {
 			username = ""
 			email = config.ConnectionConfiguration.AdminEmail
 			password = config.ConnectionConfiguration.AdminPassword
@@ -455,6 +499,9 @@ func NewControllerWrapper(config *loadtest.Config, controllerConfig interface{},
 			Username:           username,
 			Email:              email,
 			Password:           password,
+		}
+		if acManager != nil {
+			ueConfig.Headers = config.AccessControlConfiguration.Headers(email)
 		}
 
 		store, err := memstore.New(&memstore.Config{
@@ -480,6 +527,9 @@ func NewControllerWrapper(config *loadtest.Config, controllerConfig interface{},
 		}
 		if metrics != nil {
 			ueSetup.Metrics = metrics.UserEntityMetrics()
+		}
+		if acManager != nil && !existingUsersOnly {
+			ueSetup.PostLoginHook = acManager.AssignUserAttributes
 		}
 		ue := userentity.New(ueSetup, ueConfig)
 
@@ -606,6 +656,56 @@ func createSysAdmin(store *memstore.MemStore, config *loadtest.Config) *userenti
 		Password:     config.ConnectionConfiguration.AdminPassword,
 	}
 	return userentity.New(adminUeSetup, adminUeConfig)
+}
+
+// setupAccessControl sets up the attributes and policies on the target
+// instance, or only checks them if verifyOnly is set, and returns the
+// Manager assigning the user attributes, which stays logged in as the system
+// admin.
+func setupAccessControl(config *loadtest.Config, verifyOnly bool) (*accesscontrol.Manager, error) {
+	adminStore, err := memstore.New(nil)
+	if err != nil {
+		return nil, err
+	}
+	sysadmin := createSysAdmin(adminStore, config)
+	if err := sysadmin.Login(); err != nil {
+		return nil, fmt.Errorf("error login as sysadmin: %w", err)
+	}
+
+	m := accesscontrol.NewManager(config.AccessControlConfiguration, sysadmin.Client())
+	if verifyOnly {
+		if err := m.Verify(); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	if err := m.Setup(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// limitActiveUsers caps the number of users the agent simulates to the
+// number of users it has credentials for.
+func limitActiveUsers(cfg *loadtest.UsersConfiguration, numCreds int) {
+	if cfg.MaxActiveUsers > numCreds {
+		mlog.Info("Limiting the active users to the number of user credentials",
+			mlog.Int("max_active_users", cfg.MaxActiveUsers), mlog.Int("credentials", numCreds))
+		cfg.MaxActiveUsers = numCreds
+	}
+	cfg.InitialActiveUsers = min(cfg.InitialActiveUsers, cfg.MaxActiveUsers)
+}
+
+// existingUserCredentials returns the credentials of the user simulated by
+// the controller with the given ID when UsersConfiguration.ExistingUsersOnly
+// is set. Controller IDs start at 1, except for the ones simulating extra
+// sessions of existing users (AvgSessionsPerUser), which can be 0.
+func existingUserCredentials(creds []user, id int) (user, error) {
+	idx := max(id, 1) - 1
+	if idx >= len(creds) {
+		return user{}, fmt.Errorf("no user credentials left for user %d: only %d users are available (see UsersConfiguration.ExistingUsersOnly)", id, len(creds))
+	}
+	return creds[idx], nil
 }
 
 func createCustomEmoji(config *loadtest.Config) error {

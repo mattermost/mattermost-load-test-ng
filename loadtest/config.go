@@ -5,10 +5,15 @@ package loadtest
 
 import (
 	"errors"
+	"fmt"
 	"math"
+	"strings"
+	"unicode"
 
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/accesscontrol"
 	"github.com/mattermost/mattermost-load-test-ng/logger"
+	"github.com/mattermost/mattermost/server/public/model"
 )
 
 // ConnectionConfiguration holds information needed to connect to the instance.
@@ -139,6 +144,46 @@ type UsersConfiguration struct {
 	AvgSessionsPerUser int `default:"1" validate:"range:[1,]"`
 	// The percentage of users generated that will be system admins
 	PercentOfUsersAreAdmin float64 `default:"0.0005" validate:"range:[0,1]"`
+	// If true, the simulated users only log in as the existing users listed in
+	// UsersFilePath, as prepared by `ltctl deployment test-data`, instead of
+	// signing up new ones. They don't join teams either, and each agent
+	// simulates at most as many users as it has credentials for.
+	// Only supported by the simulative controller.
+	ExistingUsersOnly bool `default:"false"`
+}
+
+// TestDataConfiguration holds the settings used by `ltctl deployment
+// test-data` to prepare the users the load-test logs in as when
+// UsersConfiguration.ExistingUsersOnly is set.
+type TestDataConfiguration struct {
+	// The minimum number of active, non-bot users the instance should have.
+	// The missing users are created. Existing users are never deleted, even
+	// if there are more of them.
+	TotalUsers int `default:"0" validate:"range:[0,]"`
+	// The password set for every user the load-test logs in as. It's also
+	// the password of the created users.
+	UserPassword string `default:"testPass123$"`
+	// The prefix of the username and email of the created users, which are
+	// named <NewUsersPrefix>-<n> and get the email
+	// <NewUsersPrefix>-<n>@example.com.
+	NewUsersPrefix string `default:"ltuser"`
+	// The number of existing users sampled in each team to decide how many,
+	// and which, channels the created users join.
+	ChannelMembershipSampleSize int `default:"100" validate:"range:[0,]"`
+	// The maximum number of concurrent requests sent to the server.
+	Concurrency int `default:"16" validate:"range:[0,]"`
+}
+
+// IsValid reports whether a given TestDataConfiguration is valid or not.
+func (c *TestDataConfiguration) IsValid() error {
+	if strings.ContainsFunc(c.UserPassword, unicode.IsSpace) {
+		// The credentials file separates emails and passwords with a space.
+		return errors.New("TestDataConfiguration.UserPassword cannot contain whitespace")
+	}
+	if c.NewUsersPrefix != "" && !model.IsValidUsername(c.NewUsersPrefix+"-1") {
+		return fmt.Errorf("TestDataConfiguration.NewUsersPrefix %q doesn't produce valid usernames", c.NewUsersPrefix)
+	}
+	return nil
 }
 
 // Config holds information needed to create and initialize a new load-test
@@ -149,6 +194,11 @@ type Config struct {
 	InstanceConfiguration       InstanceConfiguration
 	UsersConfiguration          UsersConfiguration
 	LogSettings                 logger.Settings
+	// Attribute-Based Access Control setup to load-test channel read and
+	// write access policies.
+	AccessControlConfiguration accesscontrol.Config
+	// The users prepared by `ltctl deployment test-data`.
+	TestDataConfiguration TestDataConfiguration
 }
 
 // IsValid reports whether a given Config is valid or not.
@@ -159,6 +209,15 @@ func (c *Config) IsValid() error {
 	}
 	if err := c.InstanceConfiguration.IsValid(); err != nil {
 		return err
+	}
+	if err := c.AccessControlConfiguration.IsValid(); err != nil {
+		return err
+	}
+	if err := c.TestDataConfiguration.IsValid(); err != nil {
+		return err
+	}
+	if c.UsersConfiguration.ExistingUsersOnly && c.UserControllerConfiguration.Type != UserControllerSimulative {
+		return fmt.Errorf("UsersConfiguration.ExistingUsersOnly is only supported by the %q controller", UserControllerSimulative)
 	}
 	return nil
 }

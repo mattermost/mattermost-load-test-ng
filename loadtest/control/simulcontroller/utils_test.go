@@ -6,10 +6,14 @@ package simulcontroller
 import (
 	"fmt"
 	"math/rand"
+	"net/http"
 	"os"
 	"testing"
 
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore"
+	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -280,4 +284,20 @@ func TestExtractMentionFromMessage(t *testing.T) {
 	for _, tc := range testCases {
 		require.Equal(t, tc.expected, extractMentionFromMessage(tc.input))
 	}
+}
+
+func TestIsAccountError(t *testing.T) {
+	for id, expected := range map[string]bool{
+		"api.user.login.invalid_credentials_email_username":     true,
+		"api.user.check_user_login_attempts.too_many.app_error": true,
+		"api.user.login.inactive.app_error":                     true,
+		"api.user.check_user_password.invalid.app_error":        true,
+		"api.context.session_expired.app_error":                 false,
+	} {
+		assert.Equal(t, expected, isAccountError(model.NewAppError("login", id, nil, "", http.StatusUnauthorized)), id)
+	}
+
+	// The fatal init errors are found through the user errors wrapping them.
+	err := control.NewUserError(fmt.Errorf("%w: cannot log in", errFatalInit))
+	assert.ErrorIs(t, err, errFatalInit)
 }

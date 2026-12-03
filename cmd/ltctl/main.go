@@ -345,6 +345,24 @@ func main() {
 	destroyCmd.Flags().Bool("do-not-destroy-metrics-instance", false, "Destroy everything but the metrics instance, so you can still analyze already stored data.")
 	deploymentCommands = append(deploymentCommands, destroyCmd)
 
+	testDataCmd := &cobra.Command{
+		Use:   "test-data",
+		Short: "Set up the test data the load-test needs on the current deployment",
+		Long: "Set up the test data the load-test needs on the current deployment. " +
+			"With AccessControlConfiguration.Enable, it sets up the user attributes, session attributes and access control policies, " +
+			"and assigns the user attribute values to every active user. " +
+			"With UsersConfiguration.ExistingUsersOnly, it creates the users missing to reach TestDataConfiguration.TotalUsers, " +
+			"sets TestDataConfiguration.UserPassword for every user the load-test logs in as, and uploads their credentials to the agents. " +
+			"It is safe to run it multiple times.",
+		Example: "ltctl deployment test-data --loadtest-config config/config.json",
+		RunE:    RunTestDataCmdF,
+	}
+	testDataCmd.Flags().String("loadtest-config", "", "path to the load-test configuration file to use (defaults to ./config/config.json)")
+	testDataCmd.Flags().String("server-url", "", "an optional override for the URL of the Mattermost server")
+	testDataCmd.Flags().String("users-file", "users.txt", "where to save the credentials of the users the load-test logs in as, with UsersConfiguration.ExistingUsersOnly")
+	testDataCmd.Flags().Bool("skip-upload", false, "only save the credentials file, without uploading it to the agents")
+	deploymentCommands = append(deploymentCommands, testDataCmd)
+
 	deploymentCmd.AddCommand(deploymentCommands...)
 	rootCmd.AddCommand(deploymentCmd)
 

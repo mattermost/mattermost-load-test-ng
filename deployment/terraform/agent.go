@@ -43,11 +43,63 @@ func (t *Terraform) generateLoadtestAgentConfig() (*loadtest.Config, error) {
 	cfg.ConnectionConfiguration.AdminEmail = t.config.AdminEmail
 	cfg.ConnectionConfiguration.AdminPassword = t.config.AdminPassword
 
-	if t.config.UsersFilePath != "" {
+	// With ExistingUsersOnly, the credentials are uploaded by ltctl deployment
+	// test-data (see UploadUsersFile).
+	if t.config.UsersFilePath != "" || cfg.UsersConfiguration.ExistingUsersOnly {
 		cfg.UsersConfiguration.UsersFilePath = t.ExpandWithUser(dstUsersFilePath)
 	}
 
 	return cfg, nil
+}
+
+// splitUsers deals the user credentials round-robin into n lists, so that
+// agents don't log in as the same users.
+func splitUsers(lines []string, n int) [][]string {
+	split := make([][]string, n)
+	for i, line := range lines {
+		split[i%n] = append(split[i%n], line)
+	}
+	return split
+}
+
+// UploadUsersFile splits the given user credentials (one "email password"
+// per line) among the load-test agents of the deployment, and uploads each
+// agent its share to the file read when UsersConfiguration.ExistingUsersOnly
+// is set. It returns the number of credentials uploaded to each agent.
+//
+// Browser agents are skipped, since they don't support ExistingUsersOnly.
+func (t *Terraform) UploadUsersFile(lines []string) ([]int, error) {
+	if err := t.setOutput(); err != nil {
+		return nil, err
+	}
+	if len(t.output.Agents) == 0 {
+		return nil, errors.New("there are no agents to upload the users file to")
+	}
+
+	extAgent, err := ssh.NewAgent()
+	if err != nil {
+		return nil, err
+	}
+
+	split := splitUsers(lines, len(t.output.Agents))
+	counts := make([]int, len(split))
+	for i, agent := range t.output.Agents {
+		sshc, err := extAgent.NewClient(t.Config().AWSAMIUser, agent.GetConnectionIP())
+		if err != nil {
+			return nil, fmt.Errorf("error creating ssh client for agent %s: %w", agent.Tags.Name, err)
+		}
+		err = uploadBatch(sshc, []uploadInfo{{
+			srcData: strings.Join(split[i], "\n"),
+			dstPath: t.ExpandWithUser(dstUsersFilePath),
+			msg:     fmt.Sprintf("Uploading %d user credentials to agent %s", len(split[i]), agent.Tags.Name),
+		}})
+		sshc.Close()
+		if err != nil {
+			return nil, err
+		}
+		counts[i] = len(split[i])
+	}
+	return counts, nil
 }
 
 func (t *Terraform) configureAndRunAgents(extAgent *ssh.ExtAgent) error {
@@ -81,25 +133,22 @@ func (t *Terraform) configureAndRunAgents(extAgent *ssh.ExtAgent) error {
 	// If UsersFilePath is present, split the user credentials among all the agents
 	// (both server and browser agents), so that the logged in users don't clash
 	totalAgentCount := len(t.output.Agents) + len(t.output.BrowserAgents)
-	splitFiles := make([][]string, 0, totalAgentCount)
+	var splitFiles [][]string
 	if t.config.UsersFilePath != "" {
 		f, err := openUsersFile(t.config.UsersFilePath)
 		if err != nil {
 			return fmt.Errorf("error opening UsersFilePath %q: %w", t.config.UsersFilePath, err)
 		}
 		defer f.Close()
+		var lines []string
 		scanner := bufio.NewScanner(f)
-		for i := 0; i < totalAgentCount; i++ {
-			splitFiles = append(splitFiles, []string{})
-		}
-		i := 0
 		for scanner.Scan() {
-			splitFiles[i] = append(splitFiles[i], scanner.Text())
-			i = (i + 1) % len(splitFiles)
+			lines = append(lines, scanner.Text())
 		}
 		if err := scanner.Err(); err != nil {
 			return fmt.Errorf("error reading UsersFilePath %q: %w", t.config.UsersFilePath, err)
 		}
+		splitFiles = splitUsers(lines, totalAgentCount)
 	}
 
 	// Create combined list of all agents with type information

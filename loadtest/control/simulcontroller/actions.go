@@ -151,6 +151,39 @@ func (c *SimulController) loginOrSignUp(u user.User) control.UserActionResponse 
 	return control.FetchStaticAssets(u)
 }
 
+// errFatalInit marks the errors that stop the user, instead of retrying
+// the init action.
+var errFatalInit = errors.New("user can't start")
+
+// loginExistingUser logs in as an existing user, without ever signing up.
+// It's used when Config.ExistingUsersOnly is set. Errors caused by the
+// credentials or the account are fatal, since retrying with wrong
+// credentials would only lock the account.
+func (c *SimulController) loginExistingUser(u user.User) control.UserActionResponse {
+	resp := c.login(u)
+	if resp.Err != nil {
+		var appErr *model.AppError
+		if errors.As(resp.Err, &appErr) && isAccountError(appErr) {
+			return control.UserActionResponse{Err: control.NewUserError(fmt.Errorf(
+				"%w: cannot log in as %s (was its password set by ltctl deployment test-data?): %w",
+				errFatalInit, u.Store().Email(), resp.Err))}
+		}
+		return resp
+	}
+	return control.FetchStaticAssets(u)
+}
+
+// isAccountError reports whether the login error is caused by the
+// credentials or the state of the account.
+func isAccountError(appErr *model.AppError) bool {
+	for _, id := range []string{"invalid_credentials", "check_user_login_attempts", "login.inactive", "check_user_password"} {
+		if strings.Contains(appErr.Id, id) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *SimulController) login(u user.User) control.UserActionResponse {
 	start := time.Now()
 	for {
@@ -1502,6 +1535,11 @@ func (c *SimulController) initialJoinTeam(u user.User) control.UserActionRespons
 	if err != nil {
 		return control.UserActionResponse{Err: control.NewUserError(err)}
 	} else if team == nil {
+		if c.config.ExistingUsersOnly {
+			return control.UserActionResponse{Err: control.NewUserError(fmt.Errorf(
+				"%w: %s is not a member of any team (ltctl deployment test-data only lists users in a team)",
+				errFatalInit, u.Store().Email()))}
+		}
 		// only join a team if we are not in one already.
 		return c.joinTeam(c.user)
 	}

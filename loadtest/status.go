@@ -74,5 +74,6 @@ type Status struct {
 	NumUsersRemoved int64     // Number of users removed since the start of the test.
 	NumUsersStopped int64     // Number of users that stopped running.
 	NumErrors       int64     // Number of errors that have occurred.
+	MaxUsers        int64     // Maximum number of active users the agent can run. Only set while running.
 	StartTime       time.Time // Time when the load test was started. This only logs the time when the load test was first started, and does not get reset if it was subsequently restarted.
 }
