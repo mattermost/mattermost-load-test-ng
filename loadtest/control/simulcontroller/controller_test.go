@@ -163,3 +163,31 @@ func TestAgentsActionsInActionMapWhenEnabled(t *testing.T) {
 	_, hasBareDM := c.actionMap["AskAgentDM"]
 	require.False(t, hasBareDM, "Agents actions must be prefixed by plugin ID in maps and logs")
 }
+
+func TestExistingUsersOnlyActions(t *testing.T) {
+	frequency := func(c *SimulController, name string) float64 {
+		for _, a := range c.actionList {
+			if a.name == name {
+				return a.frequency
+			}
+		}
+		t.Fatalf("action %q not found", name)
+		return 0
+	}
+
+	c, statusChan := newController(t)
+	close(statusChan)
+	require.NotZero(t, frequency(c, "UpdateCustomAttribute"))
+
+	c.config.ExistingUsersOnly = true
+	c.actionList = getActionList(c)
+	require.Zero(t, frequency(c, "UpdateCustomAttribute"))
+	require.NotZero(t, frequency(c, "CreatePost"))
+
+	// A zero frequency action is never picked.
+	for range 10000 {
+		action, err := pickAction(c.actionList)
+		require.NoError(t, err)
+		require.NotEqual(t, "UpdateCustomAttribute", action.name)
+	}
+}

@@ -22,10 +22,13 @@ var defaultFeatureFlags = map[string]string{
 // accessControlFeatureFlags are the feature flags set on the servers when
 // AccessControlSettings.Enable is true. SessionAttributes needs to be set at
 // startup, since the server registers the properties API routes only if it's
-// enabled.
+// enabled. ChannelPermissionActions gates the channel_read_access and
+// channel_write_access actions: while it's off, the server rejects policies
+// using them and doesn't enforce the ones already stored.
 var accessControlFeatureFlags = map[string]string{
-	"PermissionPolicies": "true",
-	"SessionAttributes":  "true",
+	"PermissionPolicies":       "true",
+	"SessionAttributes":        "true",
+	"ChannelPermissionActions": "true",
 }
 
 // featureFlagsEnv returns the environment variable assignments setting the

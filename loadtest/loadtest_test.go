@@ -234,11 +234,14 @@ func TestStatus(t *testing.T) {
 	require.NotNil(t, lt)
 	require.Nil(t, err)
 
+	assert.Zero(t, lt.Status().MaxUsers, "the capacity is only reported while running")
+
 	err = lt.Run()
 	require.NoError(t, err)
 	st := lt.Status()
 	startTime := st.StartTime
 	assert.Equal(t, Running, st.State)
+	assert.Equal(t, int64(ltConfig.UsersConfiguration.MaxActiveUsers), st.MaxUsers)
 	assert.Equal(t, int64(0), st.NumUsers)
 	assert.Equal(t, int64(0), st.NumUsersAdded)
 	assert.Equal(t, int64(0), st.NumUsersRemoved)
