@@ -15,6 +15,11 @@ func (e *UserError) Error() string {
 	return e.Origin + " " + e.Err.Error()
 }
 
+// Unwrap returns the error encountered while performing the action.
+func (e *UserError) Unwrap() error {
+	return e.Err
+}
+
 // NewUserError returns a new UserError object with the given error
 // including location information.
 func NewUserError(err error) *UserError {

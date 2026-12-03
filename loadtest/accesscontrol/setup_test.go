@@ -4,7 +4,9 @@
 package accesscontrol
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,6 +29,8 @@ type fakeServer struct {
 	policies       map[string]permissionPolicy
 	deleted        []string
 	userValues     map[string]map[string]json.RawMessage
+	// The number of requests that changed something.
+	writes int
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -59,6 +63,9 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 
 	path := strings.TrimPrefix(r.URL.Path, "/api/v4")
+	if r.Method != http.MethodGet && !strings.HasSuffix(path, "/search") {
+		s.writes++
+	}
 	writeJSON := func(v any) {
 		w.Header().Set("Content-Type", "application/json")
 		require.NoError(s.t, json.NewEncoder(w).Encode(v))
@@ -80,7 +87,13 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Attrs map[string]any `json:"attrs"`
 		}
 		decode(&patch)
-		s.sessionPatches[strings.TrimPrefix(path, sessionAttributeFieldsRoute+"/")] = patch.Attrs
+		id := strings.TrimPrefix(path, sessionAttributeFieldsRoute+"/")
+		s.sessionPatches[id] = patch.Attrs
+		for i := range s.sessionFields {
+			if s.sessionFields[i].ID == id {
+				s.sessionFields[i].Attrs = patch.Attrs
+			}
+		}
 		writeJSON(map[string]any{})
 	case r.Method == http.MethodGet && path == "/custom_profile_attributes/fields":
 		writeJSON(s.cpaFields)
@@ -109,6 +122,8 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPut && path == accessControlPoliciesRoute:
 		var p permissionPolicy
 		decode(&p)
+		// Like the server, keep the stored active flag: it's false on creation.
+		p.Active = s.policies[p.ID].Active
 		s.policies[p.ID] = p
 		writeJSON(p)
 	case r.Method == http.MethodPost && path == accessControlPoliciesRoute+"/search":
@@ -117,6 +132,14 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			policies = append(policies, p)
 		}
 		writeJSON(map[string]any{"policies": policies, "total": len(policies)})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, accessControlPoliciesRoute+"/"):
+		p, ok := s.policies[strings.TrimPrefix(path, accessControlPoliciesRoute+"/")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			writeJSON(model.NewAppError("getAccessControlPolicy", "app.pap.get_policy.app_error", nil, "", http.StatusNotFound))
+			return
+		}
+		writeJSON(p)
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, accessControlPoliciesRoute+"/"):
 		id := strings.TrimPrefix(path, accessControlPoliciesRoute+"/")
 		delete(s.policies, id)
@@ -238,5 +261,50 @@ func TestManager(t *testing.T) {
 
 	t.Run("user ID is required", func(t *testing.T) {
 		require.Error(t, m.AssignUserAttributes(&model.User{Email: "user-2@example.com"}))
+	})
+
+	t.Run("all users get attributes assigned", func(t *testing.T) {
+		var users []*model.User
+		for i := range 20 {
+			users = append(users, &model.User{Id: fmt.Sprintf("bulk%d", i), Email: fmt.Sprintf("bulk-%d@example.com", i)})
+		}
+		require.NoError(t, m.AssignAllUserAttributes(context.Background(), users, 4))
+		for _, u := range users {
+			assert.Len(t, srv.userValues[u.Id], 2, u.Id)
+		}
+
+		users = append(users, &model.User{Email: "no-id@example.com"})
+		require.ErrorContains(t, m.AssignAllUserAttributes(context.Background(), users, 4), "failed to assign attributes to 1 of 21 users")
+	})
+
+	t.Run("verify passes without writing anything", func(t *testing.T) {
+		writes := srv.writes
+		v := NewManager(cfg, client)
+		require.NoError(t, v.Verify())
+		assert.Equal(t, writes, srv.writes)
+		assert.Equal(t, m.fields, v.fields)
+	})
+
+	t.Run("verify detects drift", func(t *testing.T) {
+		id := policyID("lt-read")
+		p := srv.policies[id]
+		p.Rules = []policyRule{{Name: p.Name, Actions: p.Rules[0].Actions, Expression: "true"}}
+		srv.policies[id] = p
+		require.ErrorContains(t, NewManager(cfg, client).Verify(), `policy "lt-read" on the server doesn't match the configuration: expression is "true"`)
+		require.NoError(t, NewManager(cfg, client).Setup())
+
+		delete(srv.policies, id)
+		require.ErrorContains(t, NewManager(cfg, client).Verify(), `failed to get policy "lt-read"`)
+		require.NoError(t, NewManager(cfg, client).Setup())
+
+		srv.sessionFields[0].Attrs = map[string]any{"enabled": false}
+		require.ErrorContains(t, NewManager(cfg, client).Verify(), `session attribute "vpn_active" is not enabled`)
+		require.NoError(t, NewManager(cfg, client).Setup())
+
+		srv.cpaFields = srv.cpaFields[:1]
+		require.ErrorContains(t, NewManager(cfg, client).Verify(), `user attribute "lt_team" not found`)
+		require.NoError(t, NewManager(cfg, client).Setup())
+
+		require.NoError(t, NewManager(cfg, client).Verify())
 	})
 }

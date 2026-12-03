@@ -23,6 +23,11 @@ type Config struct {
 
 	// The IDs of the enabled plugins.
 	EnabledPlugins []string
+
+	// Set by the agent when UsersConfiguration.ExistingUsersOnly is enabled:
+	// the users only log in, never sign up or join teams, and never change
+	// their user attributes.
+	ExistingUsersOnly bool `json:"-" toml:"-"`
 }
 
 // ReadConfig reads the configuration file from the given string. If the string
