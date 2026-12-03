@@ -6,7 +6,7 @@ The load-test can set up Attribute-Based Access Control (ABAC) permission polici
 
 - A Mattermost server supporting channel access permission policies.
 - An Enterprise Advanced license.
-- The `SessionAttributes` and `PermissionPolicies` feature flags enabled at server startup.
+- The `SessionAttributes`, `PermissionPolicies` and `ChannelPermissionActions` feature flags enabled at server startup. `ChannelPermissionActions` defaults to off: while it's off, the server rejects policies using `channel_read_access` or `channel_write_access` and doesn't enforce the ones already stored.
 - `AccessControlSettings.EnableAttributeBasedAccessControl` enabled.
 
 ## Configuration
@@ -21,7 +21,7 @@ The settings are split by who consumes them:
 
 The controller configs (e.g. `simulcontroller.json`) need no change: the attributes are handled by the users underneath every controller.
 
-When not using the deployer, enable the feature flags (e.g. through the `MM_FEATUREFLAGS_SESSIONATTRIBUTES=true` and `MM_FEATUREFLAGS_PERMISSIONPOLICIES=true` environment variables) and `AccessControlSettings.EnableAttributeBasedAccessControl` on the target instance yourself.
+When not using the deployer, enable the feature flags (e.g. through the `MM_FEATUREFLAGS_SESSIONATTRIBUTES=true`, `MM_FEATUREFLAGS_PERMISSIONPOLICIES=true` and `MM_FEATUREFLAGS_CHANNELPERMISSIONACTIONS=true` environment variables) and `AccessControlSettings.EnableAttributeBasedAccessControl` on the target instance yourself.
 
 ## Setting up a deployment
 
@@ -60,6 +60,41 @@ Then, for each simulated user:
 
 Values are picked from the configured weights, deterministically from the user's email, so a user always gets the same values regardless of the agent simulating it.
 
+## Logging in as existing users
+
+By default, the simulated users sign up when they first log in, so the instance only has as many users as the load-test simulated, and their attribute values are assigned while the load-test runs. To load-test an instance with a large base of existing users, attributes included, set [`UsersConfiguration.ExistingUsersOnly`](config/config.md#existingusersonly) in `config.json`:
+
+1. Configure a DB dump with existing users and posts in `deployer.json` (`DBDumpURI`), and create the deployment with `ltctl deployment create`.
+2. Set [`TestDataConfiguration.TotalUsers`](config/config.md#testdataconfiguration) to the number of users the instance should have, and run:
+
+    ```sh
+    ltctl deployment test-data
+    ```
+
+    On top of setting up the attributes and policies, it:
+    - Creates the users missing to reach `TotalUsers`, never deleting any. They are spread among the teams, and join channels like a sample of the existing users.
+    - Sets `TestDataConfiguration.UserPassword` as the password of every user the load-test can log in as: active, non-bot users with a password, which aren't system admins or guests, and are members of a team. The password hash is computed once and sent as is.
+    - Assigns the user attribute values to every active, non-bot user.
+    - Saves the credentials of the users the load-test logs in as to `users.txt` (see `--users-file`), and uploads a share of them to each agent (see `--skip-upload`). It also reports how many concurrent users the agents can simulate.
+
+3. Start the load-test as usual. The coordinator never adds more users than the agents have credentials for: each agent simulates at most `min(MaxActiveUsers, its share of the users)`. To simulate all the users at once, set `ClusterConfig.MaxActiveUsers` in `coordinator.json` accordingly, and deploy enough agents.
+
+While running, the load-test never changes any user attribute field or value: agents only check that the setup matches the configuration (failing otherwise), the users don't get their values assigned when logging in, and the `UpdateCustomAttribute` action is disabled. Since the values are set before the load-test starts, there's no spike of denials at the start of the run either.
+
+### Attribute view refreshes
+
+The server reads the user attributes from materialized views (`UserAttributeView` and `ChannelAttributeView`). They are refreshed when an access control subject is built, if the last refresh is older than 30 seconds, or right away after a user attribute field or value changed. Keep in mind that:
+
+- The 30 seconds are tracked by each app server, so with N app servers expect up to N refreshes every 30 seconds.
+- A refresh runs synchronously in the request that triggered it, so expect latency spikes on that cadence.
+
+To check that only the periodic refreshes happened, compare the number of `REFRESH MATERIALIZED VIEW` calls in `pg_stat_statements` with about `2 × app servers × minutes` (each refresh is one call per view), and check that no attribute value changed after the load-test started:
+
+```sql
+SELECT calls, query FROM pg_stat_statements WHERE query LIKE 'REFRESH MATERIALIZED VIEW%';
+SELECT to_timestamp(max(updateat) / 1000) FROM propertyvalues WHERE targettype = 'user';
+```
+
 ## Controlling the share of users granted access
 
 A user gets read access if it passes every `channel_read_access` policy, and write access if it also passes every `channel_write_access` policy. So the share of users granted access follows from the policies and the weights of the attribute values.
@@ -91,7 +126,7 @@ When reading them, keep in mind:
 
 ## Caveats
 
-- The user attribute values of a user become visible to the policies after the server refreshes its attribute view, which can take up to 30 seconds after the user first logs in. The user is denied access in the meantime.
+- Without `ExistingUsersOnly`, the user attribute values of a user become visible to the policies after the server refreshes its attribute view, which can take up to 30 seconds after the user first logs in. The user is denied access in the meantime.
 - The setup is skipped for the `generative` controller, so the data generated by `ltagent init` is not restricted by the policies.
 - Browser agents don't send session attributes, so they are denied access to every channel.
 - The server only evaluates the first 10 permission policies (ordered by ID). Other permission policies on the target instance count towards this limit.

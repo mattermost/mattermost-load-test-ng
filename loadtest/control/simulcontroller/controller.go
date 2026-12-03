@@ -26,6 +26,10 @@ const (
 	probabilityAttachFileToPost = 0.02
 )
 
+// actionsDisabledForExistingUsers are the actions never picked when
+// Config.ExistingUsersOnly is set.
+var actionsDisabledForExistingUsers = []string{"UpdateCustomAttribute"}
+
 func getActionList(c *SimulController) []userAction {
 	actions := []userAction{
 		{
@@ -341,6 +345,17 @@ func getActionList(c *SimulController) []userAction {
 		//     server, use control.UnreleasedVersion
 	}
 
+	// When logging in as existing users, the user attribute values are set
+	// up beforehand and must not change while running: any change makes the
+	// server refresh its attribute views.
+	if c.config != nil && c.config.ExistingUsersOnly {
+		for i := range actions {
+			if slices.Contains(actionsDisabledForExistingUsers, actions[i].name) {
+				actions[i].frequency = 0
+			}
+		}
+	}
+
 	// Include the actions from registered plugins
 	for _, plugin := range c.plugins {
 		for _, action := range plugin.Actions() {
@@ -463,9 +478,13 @@ func (c *SimulController) Run() {
 		return
 	}
 
+	loginAction := c.loginOrSignUp
+	if c.config.ExistingUsersOnly {
+		loginAction = c.loginExistingUser
+	}
 	initActions := []userAction{
 		{
-			run: c.loginOrSignUp,
+			run: loginAction,
 		},
 		{
 			run: c.initialJoinTeam,
@@ -480,6 +499,11 @@ func (c *SimulController) Run() {
 		}
 
 		if resp := initActions[i].run(c.user); resp.Err != nil {
+			if errors.Is(resp.Err, errFatalInit) {
+				// Retrying wouldn't help.
+				c.sendFailStatus(resp.Err.Error())
+				return
+			}
 			c.status <- c.newErrorStatus(resp.Err)
 			i--
 		} else if resp.Info != "" {

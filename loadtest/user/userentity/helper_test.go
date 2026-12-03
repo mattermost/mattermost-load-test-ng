@@ -53,9 +53,17 @@ type config struct {
 		MaxActiveBrowserUsers  int     `default:"0" validate:"range:[0,]"`
 		AvgSessionsPerUser     int     `default:"1" validate:"range:[1,]"`
 		PercentOfUsersAreAdmin float64 `default:"0.0005" validate:"range:[0,1]"`
+		ExistingUsersOnly      bool    `default:"false"`
 	}
 	LogSettings                logger.Settings
 	AccessControlConfiguration accesscontrol.Config
+	TestDataConfiguration      struct {
+		TotalUsers                  int
+		UserPassword                string
+		NewUsersPrefix              string
+		ChannelMembershipSampleSize int
+		Concurrency                 int
+	}
 }
 
 type TestHelper struct {

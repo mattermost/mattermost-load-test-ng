@@ -51,7 +51,15 @@
     "MaxActiveUsers": 2000,
     "MaxActiveBrowserUsers": 5,
     "AvgSessionsPerUser": 1,
-    "PercentOfUsersAreAdmin": 0.0005
+    "PercentOfUsersAreAdmin": 0.0005,
+    "ExistingUsersOnly": true
+  },
+  "TestDataConfiguration": {
+    "TotalUsers": 0,
+    "UserPassword": "testPass123$",
+    "NewUsersPrefix": "ltuser",
+    "ChannelMembershipSampleSize": 100,
+    "Concurrency": 16
   },
   "LogSettings": {
     "EnableConsole": true,

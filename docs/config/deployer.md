@@ -515,7 +515,7 @@ The following flags are always set to `true` unless overridden here: `PostPriori
 
 *bool*
 
-When true, enables Attribute-Based Access Control (ABAC) on the servers so that channel read and write access can be load-tested with permission policies. It sets `AccessControlSettings.EnableAttributeBasedAccessControl` in the server config, and the `PermissionPolicies` and `SessionAttributes` feature flags (which can still be overridden through `MattermostFeatureFlags`).
+When true, enables Attribute-Based Access Control (ABAC) on the servers so that channel read and write access can be load-tested with permission policies. It sets `AccessControlSettings.EnableAttributeBasedAccessControl` in the server config, and the `PermissionPolicies`, `SessionAttributes` and `ChannelPermissionActions` feature flags (which can still be overridden through `MattermostFeatureFlags`). `ChannelPermissionActions` gates the `channel_read_access` and `channel_write_access` actions: while it's off, the server rejects the policies using them.
 
 Requires `MattermostLicenseFile` to be an Enterprise Advanced license; the deployment fails otherwise.
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -168,18 +169,27 @@ func (c *LoadAgentCluster) IncrementUsers(n int) error {
 		return nil
 	}
 
-	amounts, err := getUsersAmounts(all)
+	amounts, capacities, err := getUsersAmounts(all)
 	if err != nil {
 		return err
 	}
-	dist, err := additionDistribution(amounts, n)
+	dist, err := additionDistribution(amounts, capacities, n)
 	if err != nil {
 		return fmt.Errorf("cluster: cannot add users to any agent: %w", err)
+	}
+	if len(dist) == 0 {
+		c.log.Info("cluster: all agents are running their maximum number of users", mlog.Int("num_users", n))
+		return nil
 	}
 
 	for i, inc := range dist {
 		c.log.Info("cluster: adding users to agent", mlog.Int("num_users", inc), mlog.String("agent_id", all[i].Id()))
 		if _, err := all[i].AddUsers(inc); err != nil {
+			if strings.Contains(err.Error(), loadtest.ErrMaxUsersReached.Error()) {
+				// The agent is running fine, it just can't run more users.
+				c.log.Warn("cluster: agent reached its maximum number of users", mlog.String("agent_id", all[i].Id()))
+				continue
+			}
 			c.log.Error("cluster: adding users failed", mlog.Err(err))
 			// Most probably the agent crashed, so we just start it again.
 			if _, err := all[i].Run(); err != nil {
@@ -201,7 +211,7 @@ func (c *LoadAgentCluster) DecrementUsers(n int) error {
 		return nil
 	}
 
-	amounts, err := getUsersAmounts(all)
+	amounts, _, err := getUsersAmounts(all)
 	if err != nil {
 		return err
 	}

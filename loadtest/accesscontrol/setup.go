@@ -114,6 +114,117 @@ func (m *Manager) Setup() error {
 	return nil
 }
 
+// Verify checks, without changing anything on the target instance, that the
+// session attributes, user attributes and policies match the configuration,
+// as left by Setup.
+//
+// It's used instead of Setup when the users and their attribute values are
+// seeded beforehand (see ltctl deployment test-data). Any write to a user
+// attribute field or value makes the server refresh its attribute views on
+// the next access control evaluation, so the load-test must not write any
+// while running.
+func (m *Manager) Verify() error {
+	ctx := context.Background()
+	if err := m.verifySessionAttributes(ctx); err != nil {
+		return fmt.Errorf("accesscontrol: %w (run ltctl deployment test-data to set it up)", err)
+	}
+	if err := m.verifyUserAttributes(ctx); err != nil {
+		return fmt.Errorf("accesscontrol: %w (run ltctl deployment test-data to set it up)", err)
+	}
+	if err := m.verifyPolicies(ctx); err != nil {
+		return fmt.Errorf("accesscontrol: %w (run ltctl deployment test-data to set it up)", err)
+	}
+
+	rates := m.cfg.ExpectedPermitRates()
+	mlog.Info("accesscontrol: setup verified",
+		mlog.Int("user_attributes", len(m.cfg.UserAttributes)),
+		mlog.Int("session_attributes", len(m.cfg.SessionAttributes)),
+		mlog.Int("policies", len(m.cfg.Policies)),
+		mlog.Float("expected_read_permit_rate", rates.Read),
+		mlog.Float("expected_write_permit_rate", rates.Write),
+	)
+	return nil
+}
+
+func (m *Manager) verifySessionAttributes(ctx context.Context) error {
+	if len(m.cfg.SessionAttributes) == 0 {
+		return nil
+	}
+
+	var fields []propertyField
+	if err := m.doJSON(ctx, http.MethodGet, sessionAttributeFieldsRoute+"?target_type=system&per_page=100", nil, &fields); err != nil {
+		return fmt.Errorf("failed to get session attribute fields (is the SessionAttributes feature flag enabled?): %w", err)
+	}
+
+	for _, attr := range m.cfg.SessionAttributes {
+		idx := slices.IndexFunc(fields, func(f propertyField) bool { return f.Name == attr.Name })
+		if idx == -1 {
+			return fmt.Errorf("session attribute %q not found on the server", attr.Name)
+		}
+		attrs := fields[idx].Attrs
+		if enabled, _ := attrs["enabled"].(bool); !enabled {
+			return fmt.Errorf("session attribute %q is not enabled", attr.Name)
+		}
+		if attr.TTLSeconds > 0 && !numberEquals(attrs["ttl_seconds"], attr.TTLSeconds) {
+			return fmt.Errorf("session attribute %q has ttl_seconds %v instead of %d", attr.Name, attrs["ttl_seconds"], attr.TTLSeconds)
+		}
+		if attr.GracePeriodSeconds > 0 && !numberEquals(attrs["grace_period_seconds"], attr.GracePeriodSeconds) {
+			return fmt.Errorf("session attribute %q has grace_period_seconds %v instead of %d", attr.Name, attrs["grace_period_seconds"], attr.GracePeriodSeconds)
+		}
+	}
+
+	return nil
+}
+
+// numberEquals reports whether v, a number decoded from JSON, equals n.
+func numberEquals(v any, n int) bool {
+	f, ok := v.(float64)
+	return ok && f == float64(n)
+}
+
+func (m *Manager) verifyUserAttributes(ctx context.Context) error {
+	existing, _, err := m.client.ListCPAFields(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list user attribute fields: %w", err)
+	}
+
+	for _, attr := range m.cfg.UserAttributes {
+		idx := slices.IndexFunc(existing, func(f *model.PropertyField) bool { return f.Name == attr.Name })
+		if idx == -1 {
+			return fmt.Errorf("user attribute %q not found on the server", attr.Name)
+		}
+		field := existing[idx]
+		if string(field.Type) != attr.attrType() {
+			return fmt.Errorf("user attribute %q has type %q instead of %q", attr.Name, field.Type, attr.attrType())
+		}
+		if field.Attrs[model.CustomProfileAttributesPropertyAttrsManaged] != "admin" {
+			return fmt.Errorf("user attribute %q is not admin managed", attr.Name)
+		}
+		if err := m.loadUserField(field, attr); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (m *Manager) verifyPolicies(ctx context.Context) error {
+	for _, p := range m.cfg.Policies {
+		want := buildPolicy(p)
+		var got permissionPolicy
+		if err := m.doJSON(ctx, http.MethodGet, accessControlPoliciesRoute+"/"+want.ID, nil, &got); err != nil {
+			return fmt.Errorf("failed to get policy %q: %w", p.Name, err)
+		}
+		if got.ID != want.ID {
+			return fmt.Errorf("policy %q not found on the server", p.Name)
+		}
+		if diff := policyDiff(got, want); diff != "" {
+			return fmt.Errorf("policy %q on the server doesn't match the configuration: %s", p.Name, diff)
+		}
+	}
+	return nil
+}
+
 func (m *Manager) setupSessionAttributes(ctx context.Context) error {
 	if len(m.cfg.SessionAttributes) == 0 {
 		return nil
@@ -163,26 +274,34 @@ func (m *Manager) setupUserAttributes(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("user attribute %q: %w", attr.Name, err)
 		}
-
-		uf := userField{id: field.ID, typ: attr.attrType()}
-		if uf.typ == AttributeTypeSelect {
-			opts, err := fieldOptions(field.Attrs)
-			if err != nil {
-				return fmt.Errorf("user attribute %q: %w", attr.Name, err)
-			}
-			uf.opts = make(map[string]string, len(opts))
-			for _, opt := range opts {
-				uf.opts[opt.Name] = opt.ID
-			}
-			for _, v := range attr.Values {
-				if uf.opts[v.Value] == "" {
-					return fmt.Errorf("user attribute %q: option %q not found on the server", attr.Name, v.Value)
-				}
-			}
+		if err := m.loadUserField(field, attr); err != nil {
+			return err
 		}
-		m.fields[attr.Name] = uf
 	}
 
+	return nil
+}
+
+// loadUserField records the server-side ID and option IDs of the field backing
+// the given user attribute, which are needed to assign values to users.
+func (m *Manager) loadUserField(field *model.PropertyField, attr UserAttribute) error {
+	uf := userField{id: field.ID, typ: attr.attrType()}
+	if uf.typ == AttributeTypeSelect {
+		opts, err := fieldOptions(field.Attrs)
+		if err != nil {
+			return fmt.Errorf("user attribute %q: %w", attr.Name, err)
+		}
+		uf.opts = make(map[string]string, len(opts))
+		for _, opt := range opts {
+			uf.opts[opt.Name] = opt.ID
+		}
+		for _, v := range attr.Values {
+			if uf.opts[v.Value] == "" {
+				return fmt.Errorf("user attribute %q: option %q not found on the server", attr.Name, v.Value)
+			}
+		}
+	}
+	m.fields[attr.Name] = uf
 	return nil
 }
 
@@ -267,6 +386,28 @@ func fieldOptions(attrs model.StringInterface) ([]fieldOption, error) {
 	return opts, nil
 }
 
+// policyDiff describes how the policy stored on the server differs from the
+// wanted one, or returns an empty string if they match. It ignores Active: the
+// server owns that field (a policy save never writes it, and it stays false on
+// creation), and it doesn't affect the enforcement of permission policies.
+func policyDiff(got, want permissionPolicy) string {
+	var diffs []string
+	if !slices.Equal(got.Roles, want.Roles) {
+		diffs = append(diffs, fmt.Sprintf("roles are %q, want %q", got.Roles, want.Roles))
+	}
+	if len(got.Rules) != 1 {
+		diffs = append(diffs, fmt.Sprintf("has %d rules, want 1", len(got.Rules)))
+	} else {
+		if !slices.Equal(got.Rules[0].Actions, want.Rules[0].Actions) {
+			diffs = append(diffs, fmt.Sprintf("actions are %q, want %q", got.Rules[0].Actions, want.Rules[0].Actions))
+		}
+		if got.Rules[0].Expression != want.Rules[0].Expression {
+			diffs = append(diffs, fmt.Sprintf("expression is %q, want %q", got.Rules[0].Expression, want.Rules[0].Expression))
+		}
+	}
+	return strings.Join(diffs, "; ")
+}
+
 // policyID returns a stable ID for the policy with the given name, so that
 // the policy gets updated instead of duplicated when the setup runs again.
 func policyID(name string) string {
@@ -274,22 +415,27 @@ func policyID(name string) string {
 	return policyIDPrefix + hex.EncodeToString(sum[:])[:26-len(policyIDPrefix)]
 }
 
+// buildPolicy returns the permission policy saved on the server for p.
+func buildPolicy(p Policy) permissionPolicy {
+	return permissionPolicy{
+		ID:      policyID(p.Name),
+		Name:    p.Name,
+		Type:    policyTypePermission,
+		Version: policyVersion,
+		Active:  true,
+		Roles:   []string{p.role()},
+		Rules: []policyRule{{
+			Name:       p.Name,
+			Actions:    []string{p.Action},
+			Expression: p.Expression(),
+		}},
+	}
+}
+
 func (m *Manager) setupPolicies(ctx context.Context) error {
 	wanted := make(map[string]bool, len(m.cfg.Policies))
 	for _, p := range m.cfg.Policies {
-		policy := permissionPolicy{
-			ID:      policyID(p.Name),
-			Name:    p.Name,
-			Type:    policyTypePermission,
-			Version: policyVersion,
-			Active:  true,
-			Roles:   []string{p.role()},
-			Rules: []policyRule{{
-				Name:       p.Name,
-				Actions:    []string{p.Action},
-				Expression: p.Expression(),
-			}},
-		}
+		policy := buildPolicy(p)
 		if err := m.doJSON(ctx, http.MethodPut, accessControlPoliciesRoute, policy, nil); err != nil {
 			return fmt.Errorf("failed to save policy %q: %w", p.Name, err)
 		}
@@ -349,6 +495,50 @@ func (m *Manager) AssignUserAttributes(user *model.User) error {
 		return fmt.Errorf("accesscontrol: failed to assign attributes to user %q: %w", user.Id, err)
 	}
 	m.assigned.Store(user.Id, struct{}{})
+	return nil
+}
+
+// AssignAllUserAttributes sets the user attribute values of all the given
+// users, sending at most concurrency requests at once. Setup or Verify must
+// have been called first.
+func (m *Manager) AssignAllUserAttributes(ctx context.Context, users []*model.User, concurrency int) error {
+	const maxReportedErrors = 5
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		errs   []error
+		failed int
+	)
+	sem := make(chan struct{}, max(1, concurrency))
+	for _, user := range users {
+		if ctx.Err() != nil {
+			break
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			if err := m.AssignUserAttributes(user); err != nil {
+				mu.Lock()
+				failed++
+				if len(errs) < maxReportedErrors {
+					errs = append(errs, err)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if failed > 0 {
+		return fmt.Errorf("accesscontrol: failed to assign attributes to %d of %d users: %w", failed, len(users), errors.Join(errs...))
+	}
 	return nil
 }
 
