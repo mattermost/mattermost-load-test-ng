@@ -58,6 +58,7 @@ func RunServerCmdF(cmd *cobra.Command, args []string) error {
 		mlog.String("buildTime", versionInfo.BuildTime.Format(time.RFC3339)),
 		mlog.Bool("modified", versionInfo.Modified),
 		mlog.String("goVersion", versionInfo.GoVersion))
+	mlog.Info("Serving load-test agent metrics (loadtest_*)", mlog.String("url", fmt.Sprintf("http://0.0.0.0:%d/metrics", port)))
 
 	return http.ListenAndServe(fmt.Sprintf("0.0.0.0:%d", port), api.SetupAPIRouter(clog, alog))
 }

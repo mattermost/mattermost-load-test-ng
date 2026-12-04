@@ -36,6 +36,11 @@ Yes, you can use an existing Mattermost deployment, or just the database portion
 
 Note: You should **not** utilize an existing production setup to loadtest against because the loadtest agent will create users, posts, teams and channels and utilize most of your server resources. Best practice is to clone your production setup and loadtest against that.
 
+Not using the Terraform/AWS deployer (`ltctl`) at all — just pointing the tool at an
+existing Mattermost instance however it's deployed (Kubernetes, bare metal, Docker
+Compose, etc.)? See [`non_aws_loadtest.md`](non_aws_loadtest.md) instead, which skips
+`deployer.json` entirely. The rest of this answer is for the Terraform-deployer path.
+
 #### Using an existing Mattermost deployment
 
 1. Set the `AppInstanceCount` and `TerraformDBSettings.InstanceCount` to `0` in the `config/deployer.json`. This will prevent the Mattermost and database cluster from being created.

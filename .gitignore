@@ -70,8 +70,8 @@ sessions.db
 config/*
 !config/*.sample.*
 
-# local credentials for the local-k8s quickstart profile
-examples/config/local-k8s/vars.env
+# local credentials for the self-managed quickstart profile
+examples/config/self-managed/vars.env
 
 # binaries
 /ltagent

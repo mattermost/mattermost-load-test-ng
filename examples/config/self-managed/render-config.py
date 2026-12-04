@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render config/config.json and config/coordinator.json for the local-k8s
+"""Render config/config.json and config/coordinator.json for the self-managed
 profile from a small vars file, instead of hand-editing JSON in two places.
 
 Usage:
@@ -8,6 +8,11 @@ Usage:
 output-dir defaults to <repo-root>/config (i.e. this repo's real config
 directory, which is gitignored and is where ltagent/ltapi/ltcoordinator look
 for config.json/coordinator.json by default).
+
+MM_TEST_MODE=unbounded uses coordinator.unbounded.json (Alert: true on every
+query) as the base instead of coordinator.bounded.json (Alert: false); both
+ship with the same generic Threshold values, which you may want to tune by
+hand in whichever file matches your chosen mode.
 """
 import json
 import sys
@@ -63,8 +68,20 @@ def main() -> int:
     except ValueError:
         print(f"error: MM_MAX_ACTIVE_USERS must be a whole number, got {values['MM_MAX_ACTIVE_USERS']!r}", file=sys.stderr)
         return 1
+    if max_active_users <= 0:
+        print(f"error: MM_MAX_ACTIVE_USERS must be greater than 0, got {max_active_users}", file=sys.stderr)
+        return 1
 
     prometheus_url = values.get("MM_PROMETHEUS_URL", "").strip()
+
+    test_mode = (values.get("MM_TEST_MODE") or "bounded").strip().lower()
+    if test_mode not in ("bounded", "unbounded"):
+        print(f"error: MM_TEST_MODE must be 'bounded' or 'unbounded', got {test_mode!r}", file=sys.stderr)
+        return 1
+    if test_mode == "unbounded" and not prometheus_url:
+        print("error: MM_TEST_MODE=unbounded requires MM_PROMETHEUS_URL — the coordinator "
+              "reads its health queries from Prometheus live to decide when to back off.", file=sys.stderr)
+        return 1
 
     config = json.loads((profile_dir / "config.json").read_text())
     config["ConnectionConfiguration"]["ServerURL"] = values["MM_SERVER_URL"]
@@ -73,7 +90,8 @@ def main() -> int:
     config["ConnectionConfiguration"]["AdminPassword"] = values["MM_ADMIN_PASSWORD"]
     config["UsersConfiguration"]["MaxActiveUsers"] = max_active_users
 
-    coordinator = json.loads((profile_dir / "coordinator.json").read_text())
+    coordinator_src = "coordinator.bounded.json" if test_mode == "bounded" else "coordinator.unbounded.json"
+    coordinator = json.loads((profile_dir / coordinator_src).read_text())
     coordinator["ClusterConfig"]["MaxActiveUsers"] = max_active_users
     if prometheus_url:
         coordinator["MonitorConfig"]["PrometheusURL"] = prometheus_url
@@ -83,7 +101,7 @@ def main() -> int:
     (out_dir / "coordinator.json").write_text(json.dumps(coordinator, indent=2) + "\n")
 
     print(f"Wrote {out_dir / 'config.json'}")
-    print(f"Wrote {out_dir / 'coordinator.json'}")
+    print(f"Wrote {out_dir / 'coordinator.json'} (from {coordinator_src}, {test_mode} test)")
     if not prometheus_url:
         print("Note: MM_PROMETHEUS_URL is blank — kept coordinator.json's existing PrometheusURL as-is.")
     return 0
