@@ -1,5 +1,6 @@
 logs
 .DS_Store
+__pycache__/
 
 # Build Targets
 .prebuild
@@ -68,6 +69,9 @@ sessions.db
 # ignore local config
 config/*
 !config/*.sample.*
+
+# local credentials for the self-managed quickstart profile
+examples/config/self-managed/vars.env
 
 # binaries
 /ltagent
