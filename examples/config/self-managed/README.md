@@ -39,10 +39,14 @@ know what to do when something goes wrong.
 - **`coordinator.bounded.json`** — `ltcoordinator` configuration, pre-set for a **bounded**
   test: every `MonitorConfig.Queries` entry has `"Alert": false`, so the coordinator ramps
   straight up to `ClusterConfig.MaxActiveUsers` without auto-scaling users down. The
-  queries themselves only reference `mattermost_*`/`loadtest_*` metrics, which any
-  Mattermost instance with [Performance Monitoring](https://docs.mattermost.com/administration-guide/scale/deploy-prometheus-grafana-for-performance-monitoring.html)
-  enabled exposes, regardless of what's underneath it (Kubernetes, VMs, database
-  engine, etc.), so nothing here assumes AWS-style node names.
+  queries themselves only reference two metric sources, neither tied to what's underneath
+  your deployment (Kubernetes, VMs, database engine, etc.), so nothing here assumes
+  AWS-style node names: `mattermost_*`, from Mattermost's own
+  [Performance Monitoring](https://docs.mattermost.com/administration-guide/scale/deploy-prometheus-grafana-for-performance-monitoring.html)
+  `/metrics` endpoint, and `loadtest_*`, from `ltapi`'s own `/metrics` endpoint (same port
+  as its API, default `4000`) — Prometheus needs a scrape target for *both*, not just
+  Mattermost's; see [`docs/non_aws_loadtest.md`](../../../docs/non_aws_loadtest.md#6-if-something-fails)
+  if those queries come back empty.
 - **`coordinator.unbounded.json`** — the same queries with `"Alert": true`, for an
   **unbounded** test (see below). Edit its `Threshold` values to match what
   "unhealthy" actually means for your deployment — the shipped numbers are generic

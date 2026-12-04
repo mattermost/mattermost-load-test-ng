@@ -31,7 +31,7 @@ fi
 echo "==> Rendering config from $VARS_FILE"
 python3 "$SCRIPT_DIR/render-config.py" "$VARS_FILE" "$REPO_ROOT/config"
 
-MM_DIST_DIR="$(grep -E '^MM_DIST_DIR=' "$VARS_FILE" | tail -1 | cut -d= -f2- || true)"
+MM_DIST_DIR="$(grep -E '^[[:space:]]*MM_DIST_DIR[[:space:]]*=' "$VARS_FILE" | tail -1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || true)"
 if [ -n "$MM_DIST_DIR" ]; then
   # MM_DIST_DIR is used from $REPO_ROOT below (so a relative path, e.g. the "dist"
   # default from the offline build command, means $REPO_ROOT/dist) — check it from
@@ -101,6 +101,14 @@ cleanup() {
   curl -s -X POST "http://localhost:4000/coordinator/ltq0/stop" >/dev/null 2>&1 || true
   kill "$LTAPI_PID" 2>/dev/null || true
   wait "$LTAPI_PID" 2>/dev/null || true
+  # When running online, $LTAPI_PID is `go run`'s own PID, not the compiled ltapi
+  # binary it spawns as a child — killing it doesn't reliably kill that child too,
+  # which can leave port 4000 held. Clean up whatever's still listening on it.
+  local port_pids
+  port_pids="$(lsof -nP -tiTCP:4000 -sTCP:LISTEN 2>/dev/null || true)"
+  if [ -n "$port_pids" ]; then
+    kill $port_pids 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT INT TERM
 
@@ -119,10 +127,23 @@ done
 
 echo
 echo "==> Creating and starting the $TEST_MODE coordinator run (id: ltq0)"
-curl -s -X POST "http://localhost:4000/coordinator/create?id=ltq0" \
-  -d "{\"CoordinatorConfig\": $(cat "$REPO_ROOT/config/coordinator.json"), \"LoadTestConfig\": $(cat "$REPO_ROOT/config/config.json")}" >/dev/null
-curl -s -X POST "http://localhost:4000/coordinator/ltq0/run"
-echo
+create_out="$(curl -s -w '\n%{http_code}' -X POST "http://localhost:4000/coordinator/create?id=ltq0" \
+  -d "{\"CoordinatorConfig\": $(cat "$REPO_ROOT/config/coordinator.json"), \"LoadTestConfig\": $(cat "$REPO_ROOT/config/config.json")}")"
+create_code="${create_out##*$'\n'}"
+create_body="${create_out%$'\n'*}"
+if [ "$create_code" -lt 200 ] || [ "$create_code" -ge 300 ]; then
+  echo "error: creating the coordinator failed (HTTP $create_code): $create_body" >&2
+  exit 1
+fi
+
+run_out="$(curl -s -w '\n%{http_code}' -X POST "http://localhost:4000/coordinator/ltq0/run")"
+run_code="${run_out##*$'\n'}"
+run_body="${run_out%$'\n'*}"
+if [ "$run_code" -lt 200 ] || [ "$run_code" -ge 300 ]; then
+  echo "error: starting the coordinator failed (HTTP $run_code): $run_body" >&2
+  exit 1
+fi
+echo "$run_body"
 echo
 echo "==> Test running ($TEST_MODE). Tailing ltcoordinator.log (Ctrl-C to stop the test and exit)."
 tail -n 0 -f "$REPO_ROOT/ltcoordinator.log" &

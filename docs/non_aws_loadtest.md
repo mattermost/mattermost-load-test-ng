@@ -281,9 +281,14 @@ which only works inside Grafana itself. Not sure what's scraped at all?
    `container_cpu_usage_seconds_total`/`container_memory_working_set_bytes` likely
    carries no `container` label at all (some kubelet/cAdvisor versions report pod-level
    totals only); drop that query's `container` matcher.
-2. Copy the query objects into `MonitorConfig.Queries` in whichever coordinator file
-   you're using (`coordinator.bounded.json` or `coordinator.unbounded.json`; same array, either
-   way).
+2. Copy the query objects into `MonitorConfig.Queries`:
+   - **Via `quickstart.sh`:** add them to the profile template
+     (`coordinator.bounded.json` or `coordinator.unbounded.json`, whichever `MM_TEST_MODE`
+     selects) *before* running it, since `render-config.py` rebuilds `config/coordinator.json`
+     from that template on every run, overwriting hand-edits made to it directly.
+   - **Configured by hand (section 3.2):** add them to `config/coordinator.json` instead,
+     the file `ltcoordinator` actually reads; editing the profile template after you've
+     already copied it there has no effect until you copy it again.
 
 These only add visibility; bounded vs. unbounded stays controlled purely by each query's
 own `Alert` value (`false` as shipped; flip to `true` to have it gate an unbounded test

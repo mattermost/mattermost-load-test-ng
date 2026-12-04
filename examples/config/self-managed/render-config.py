@@ -15,6 +15,7 @@ ship with the same generic Threshold values, which you may want to tune by
 hand in whichever file matches your chosen mode.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -97,10 +98,18 @@ def main() -> int:
         coordinator["MonitorConfig"]["PrometheusURL"] = prometheus_url
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+
+    config_path = out_dir / "config.json"
+    # config.json holds AdminPassword in plaintext; restrict it to the owner before
+    # writing, since a pre-existing file's permissions survive write_text() as-is and
+    # the umask alone isn't guaranteed to be restrictive.
+    config_path.touch(mode=0o600, exist_ok=True)
+    os.chmod(config_path, 0o600)
+    config_path.write_text(json.dumps(config, indent=2) + "\n")
+
     (out_dir / "coordinator.json").write_text(json.dumps(coordinator, indent=2) + "\n")
 
-    print(f"Wrote {out_dir / 'config.json'}")
+    print(f"Wrote {config_path}")
     print(f"Wrote {out_dir / 'coordinator.json'} (from {coordinator_src}, {test_mode} test)")
     if not prometheus_url:
         print("Note: MM_PROMETHEUS_URL is blank — kept coordinator.json's existing PrometheusURL as-is.")

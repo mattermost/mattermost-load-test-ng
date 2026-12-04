@@ -137,6 +137,10 @@ def main() -> int:
         elif not prometheus_ok:
             print("        (not required: every query has \"Alert\": false, so this is a bounded test and "
                   "doesn't need Prometheus to run — see docs/non_aws_loadtest.md#11-bounded-vs-unbounded-choosing-your-test-mode)")
+    elif unbounded:
+        print("[FAIL] Prometheus reachability — PrometheusURL is empty, but this is an unbounded "
+              "test (a query has \"Alert\": true) — the coordinator needs it to gate the run.")
+        all_ok = False
     else:
         print("[SKIP] Prometheus reachability — no coordinator.json passed or PrometheusURL is empty.")
 
