@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/store"
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
@@ -38,11 +39,12 @@ func (ue *UserEntity) UpsertDraft(teamId string, draft *model.Draft) error {
 		return err
 	}
 
-	if upsertedDraft.RootId == "" {
-		return ue.store.SetDraft(teamId, upsertedDraft.ChannelId, upsertedDraft)
-	}
+	ue.store.Dispatch(store.Action{
+		Type: store.DraftsUpsertUserDraft,
+		Data: &store.DraftUpserted{TeamId: teamId, Draft: upsertedDraft},
+	})
 
-	return ue.store.SetDraft(teamId, upsertedDraft.RootId, upsertedDraft)
+	return nil
 }
 
 func (ue *UserEntity) DeleteDraft(teamId, channelId, rootId string) error {
@@ -66,5 +68,10 @@ func (ue *UserEntity) DeleteDraft(teamId, channelId, rootId string) error {
 		closeBody(resp)
 	}
 
-	return ue.store.DeleteDraft(teamId, channelId, rootId)
+	ue.store.Dispatch(store.Action{
+		Type: store.DraftsDeleteUserDraft,
+		Data: &store.DraftDeleted{TeamId: teamId, ChannelId: channelId, RootId: rootId},
+	})
+
+	return nil
 }

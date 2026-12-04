@@ -94,6 +94,7 @@ func (th *TestHelper) CreateUser() *UserEntity {
 		"testuser",
 		"testuser@example.com",
 		"testpassword",
+		false,
 	})
 	require.NotNil(th.tb, u)
 	return u

@@ -56,6 +56,10 @@ type Config struct {
 	Email string
 	// The password to be used by the entity.
 	Password string
+	// StoreAllPostsFromWS makes the user store the posts received through the
+	// WebSocket in any channel, not only in the current one. It is off to
+	// avoid flooding the bounded post storage.
+	StoreAllPostsFromWS bool
 }
 
 // Setup contains data used to create a new instance of UserEntity.

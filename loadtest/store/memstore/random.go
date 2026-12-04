@@ -41,19 +41,17 @@ func (s *MemStore) RandomTeam(st store.SelectionType) (model.Team, error) {
 		return model.Team{}, ErrUserNotSet
 	}
 
-	userId := s.user.Id
-
 	var currTeamId string
-	if s.currentTeam != nil {
-		currTeamId = s.currentTeam.Id
+	if s.teams.current != nil {
+		currTeamId = s.teams.current.Id
 	}
 
 	var teams []*model.Team
-	for teamId, team := range s.teams {
+	for teamId, team := range s.teams.byId {
 		if (currTeamId == teamId) && isSelectionType(st, store.SelectNotCurrent) {
 			continue
 		}
-		_, isMember := s.teamMembers[teamId][userId]
+		_, isMember := s.myTeamMemberLocked(teamId)
 		if isMember && isSelectionType(st, store.SelectMemberOf) {
 			teams = append(teams, team)
 		}
@@ -98,26 +96,24 @@ func (s *MemStore) RandomChannel(teamId string, st store.SelectionType) (model.C
 		return model.Channel{}, ErrUserNotSet
 	}
 
-	if s.teams[teamId] == nil {
+	if s.teams.byId[teamId] == nil {
 		return model.Channel{}, ErrTeamNotFound
 	}
 
-	userId := s.user.Id
-
 	var currChanId string
-	if s.currentChannel != nil {
-		currChanId = s.currentChannel.Id
+	if s.channels.current != nil {
+		currChanId = s.channels.current.Id
 	}
 
 	var channels []*model.Channel
-	for channelId, channel := range s.channels {
+	for channelId, channel := range s.channels.byId {
 		if (currChanId == channelId) && isSelectionType(st, store.SelectNotCurrent) {
 			continue
 		}
 		if excludeChannelType(st, channel.Type) {
 			continue
 		}
-		_, isMember := s.channelMembers[channelId][userId]
+		_, isMember := s.myChannelMemberLocked(channelId)
 		if (channel.Type == model.ChannelTypeOpen || channel.Type == model.ChannelTypePrivate) && channel.TeamId != teamId {
 			continue
 		}
@@ -146,26 +142,68 @@ func (s *MemStore) RandomUser() (model.User, error) {
 	return s.randomUser()
 }
 
+// storedUsersLocked returns the stored users, in slot order. The caller holds
+// s.lock. The ringMap cannot hold nil entries.
+func (s *MemStore) storedUsersLocked() []*model.User {
+	users := make([]*model.User, 0, s.users.profiles.len())
+	s.users.profiles.each(func(_ string, u *model.User) bool {
+		users = append(users, u)
+		return true
+	})
+	return users
+}
+
+// randomUser picks a random user other than the current one. It walks the
+// ring once instead of building a slice of the users.
 func (s *MemStore) randomUser() (model.User, error) {
+	// If the current user is stored it is skipped on selection, so it does not
+	// count as a candidate. This also avoids spinning indefinitely when the
+	// store holds only the current user.
+	candidates := s.users.profiles.len()
+	if _, ok := s.users.profiles.get(s.user.Id); ok {
+		candidates--
+	}
+	if candidates < 1 {
+		return model.User{}, ErrLenMismatch
+	}
+
+	idx := rand.Intn(candidates)
+	var picked *model.User
+	s.users.profiles.each(func(_ string, u *model.User) bool {
+		if u.Id == s.user.Id {
+			return true
+		}
+		if idx == 0 {
+			picked = u
+			return false
+		}
+		idx--
+		return true
+	})
+	if picked == nil || picked.Id == "" {
+		return model.User{}, ErrInvalidData
+	}
+	return *picked, nil
+}
+
+// randomUserFrom picks a random user other than the current one from users,
+// which must be the stored users as returned by storedUsersLocked.
+func (s *MemStore) randomUserFrom(users []*model.User) (model.User, error) {
 	// We check if the current user is present in the stored map of users.
 	// If so we increment by one minLen since we purposely skip the current user on selection.
 	// This is done to avoid spinning indefinitely in case the store holds only one
 	// user and that being the current one.
 	minLen := 1
-	if _, ok := s.users[s.user.Id]; ok {
+	if _, ok := s.users.profiles.get(s.user.Id); ok {
 		minLen++
 	}
-	if len(s.users) < minLen {
+	if len(users) < minLen {
 		return model.User{}, ErrLenMismatch
 	}
 
 	for {
-		key, err := pickRandomKeyFromMap(s.users)
-		if err != nil {
-			return model.User{}, err
-		}
-		user := s.users[key]
-		if user == nil || user.Id == "" {
+		user := users[rand.Intn(len(users))]
+		if user.Id == "" {
 			return model.User{}, ErrInvalidData
 		}
 		// We don't want to pick ourselves.
@@ -186,17 +224,18 @@ func (s *MemStore) RandomUsers(n int) ([]model.User, error) {
 	// since RandomUser() will never return the current one.
 	// This is done to avoid spinning indefinitely when trying to pick N users in
 	// a store of exactly N users and one of them being the current one.
-	numUsers := len(s.users)
-	if _, ok := s.users[s.user.Id]; ok {
+	numUsers := s.users.profiles.len()
+	if _, ok := s.users.profiles.get(s.user.Id); ok {
 		numUsers--
 	}
 	if n > numUsers {
 		return nil, ErrLenMismatch
 	}
 
+	stored := s.storedUsersLocked()
 	users := make([]model.User, 0, n)
 	for len(users) < n {
-		u, err := s.randomUser()
+		u, err := s.randomUserFrom(stored)
 		if err != nil {
 			return nil, err
 		}
@@ -220,59 +259,102 @@ func (s *MemStore) RandomPost(st store.SelectionType) (model.Post, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var postIds []string
+	var pick reservoir[*model.Post]
 
-	// Simplest case: just get a random user post from s.posts
+	// Simplest case: just get a random user post from the stored posts.
 	if isSelectionType(st, store.SelectAny) {
-		for _, p := range s.posts {
-			if p.Type == "" {
-				postIds = append(postIds, p.Id)
+		s.posts.byId.each(func(_ string, p *model.Post) bool {
+			if p.Type == "" && p.DeleteAt == 0 {
+				pick.offer(p)
 			}
-		}
+			return true
+		})
 	} else {
 		// Preflight checks: make sure that both user and current channel are set
 		if s.user == nil {
 			return model.Post{}, ErrUserNotSet
 		}
 		var currChanId string
-		if s.currentChannel != nil {
-			currChanId = s.currentChannel.Id
+		if s.channels.current != nil {
+			currChanId = s.channels.current.Id
 		}
 
-		for _, p := range s.posts {
-			if p.Type != "" {
-				continue
+		s.posts.byId.each(func(_ string, p *model.Post) bool {
+			if p.Type != "" || p.DeleteAt != 0 {
+				return true
 			}
 
-			channel := s.channels[p.ChannelId]
+			channel, _ := s.channelLocked(p.ChannelId)
 			if channel == nil {
-				continue
+				return true
 			}
 			if (currChanId == channel.Id) && isSelectionType(st, store.SelectNotCurrent) {
-				continue
+				return true
 			}
 			if excludeChannelType(st, channel.Type) {
-				continue
+				return true
 			}
 			if !isSelectionType(st, store.SelectMemberOf) && !isSelectionType(st, store.SelectNotMemberOf) {
-				postIds = append(postIds, p.Id)
+				pick.offer(p)
 			} else {
-				_, isMember := s.channelMembers[channel.Id][s.user.Id]
+				_, isMember := s.myChannelMemberLocked(channel.Id)
 				if isMember && isSelectionType(st, store.SelectMemberOf) {
-					postIds = append(postIds, p.Id)
+					pick.offer(p)
 				}
 				if !isMember && isSelectionType(st, store.SelectNotMemberOf) {
-					postIds = append(postIds, p.Id)
+					pick.offer(p)
 				}
 			}
-		}
+			return true
+		})
 	}
 
-	if len(postIds) == 0 {
+	if pick.n == 0 {
 		return model.Post{}, ErrPostNotFound
 	}
 
-	return *s.posts[postIds[rand.Intn(len(postIds))]].Clone(), nil
+	return *pick.picked.Clone(), nil
+}
+
+// reservoir picks one item uniformly out of a stream of candidates without
+// holding them in a slice.
+type reservoir[T any] struct {
+	picked T
+	n      int
+}
+
+func (r *reservoir[T]) offer(v T) {
+	r.n++
+	if rand.Intn(r.n) == 0 {
+		r.picked = v
+	}
+}
+
+// randomPostForChannelLocked returns a copy of a random post of the channel
+// that satisfies the filter. With Config.TrackPostOrder it only visits the ids
+// of the channel, otherwise it scans the stored posts. The caller holds s.lock.
+func (s *MemStore) randomPostForChannelLocked(channelId string, filter func(p *model.Post) bool) (model.Post, error) {
+	var pick reservoir[*model.Post]
+	if s.posts.trackOrder {
+		for _, id := range s.posts.inChannel[channelId] {
+			if p, ok := s.posts.byId.get(id); ok && p.ChannelId == channelId && filter(p) {
+				pick.offer(p)
+			}
+		}
+	} else {
+		s.posts.byId.each(func(_ string, p *model.Post) bool {
+			if p.ChannelId == channelId && filter(p) {
+				pick.offer(p)
+			}
+			return true
+		})
+	}
+
+	if pick.n == 0 {
+		return model.Post{}, ErrPostNotFound
+	}
+
+	return *pick.picked.Clone(), nil
 }
 
 // RandomPostForChannel returns a random post for the given channel.
@@ -280,18 +362,9 @@ func (s *MemStore) RandomPostForChannel(channelId string) (model.Post, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var postIds []string
-	for _, p := range s.posts {
-		if p.ChannelId == channelId && p.Type == "" {
-			postIds = append(postIds, p.Id)
-		}
-	}
-
-	if len(postIds) == 0 {
-		return model.Post{}, ErrPostNotFound
-	}
-
-	return *s.posts[postIds[rand.Intn(len(postIds))]].Clone(), nil
+	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
+		return p.Type == "" && p.DeleteAt == 0
+	})
 }
 
 // RandomReplyPostForChannel returns a random reply post for the given channel.
@@ -299,18 +372,9 @@ func (s *MemStore) RandomReplyPostForChannel(channelId string) (model.Post, erro
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var postIds []string
-	for _, p := range s.posts {
-		if p.ChannelId == channelId && p.Type == "" && p.RootId != "" {
-			postIds = append(postIds, p.Id)
-		}
-	}
-
-	if len(postIds) == 0 {
-		return model.Post{}, ErrPostNotFound
-	}
-
-	return *s.posts[postIds[rand.Intn(len(postIds))]].Clone(), nil
+	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
+		return p.Type == "" && p.DeleteAt == 0 && p.RootId != ""
+	})
 }
 
 // RandomPostForChannelForUser returns a random post for the given channel made
@@ -319,18 +383,9 @@ func (s *MemStore) RandomPostForChannelByUser(channelId, userId string) (model.P
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var postIds []string
-	for _, p := range s.posts {
-		if p.ChannelId == channelId && p.UserId == userId && p.Type == "" {
-			postIds = append(postIds, p.Id)
-		}
-	}
-
-	if len(postIds) == 0 {
-		return model.Post{}, ErrPostNotFound
-	}
-
-	return *s.posts[postIds[rand.Intn(len(postIds))]].Clone(), nil
+	return s.randomPostForChannelLocked(channelId, func(p *model.Post) bool {
+		return p.UserId == userId && p.Type == "" && p.DeleteAt == 0
+	})
 }
 
 // RandomEmoji returns a random emoji.
@@ -338,10 +393,10 @@ func (s *MemStore) RandomEmoji() (model.Emoji, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	if len(s.emojis) == 0 {
+	if len(s.filesEmojis.emojis) == 0 {
 		return model.Emoji{}, ErrEmptySlice
 	}
-	return *s.emojis[rand.Intn(len(s.emojis))], nil
+	return *s.filesEmojis.emojis[rand.Intn(len(s.filesEmojis.emojis))], nil
 }
 
 // RandomChannelMember returns a random channel member for a channel.
@@ -349,18 +404,11 @@ func (s *MemStore) RandomChannelMember(channelId string) (model.ChannelMember, e
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var chanMemberMap map[string]*model.ChannelMember
-	for k, v := range s.channelMembers {
-		if k == channelId {
-			chanMemberMap = v
-			break
-		}
+	members := s.channelMembersLocked(channelId)
+	if len(members) == 0 {
+		return model.ChannelMember{}, ErrEmptyMap
 	}
-	key, err := pickRandomKeyFromMap(chanMemberMap)
-	if err != nil {
-		return model.ChannelMember{}, err
-	}
-	return *chanMemberMap[key], nil
+	return members[rand.Intn(len(members))], nil
 }
 
 // RandomTeamMember returns a random team member for a team.
@@ -368,13 +416,7 @@ func (s *MemStore) RandomTeamMember(teamId string) (model.TeamMember, error) {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	var teamMemberMap map[string]*model.TeamMember
-	for k, v := range s.teamMembers {
-		if k == teamId {
-			teamMemberMap = v
-			break
-		}
-	}
+	teamMemberMap := s.teams.members[teamId]
 	key, err := pickRandomKeyFromMap(teamMemberMap)
 	if err != nil {
 		return model.TeamMember{}, err
@@ -386,7 +428,7 @@ func (s *MemStore) RandomCategory(teamID string) (model.SidebarCategoryWithChann
 	s.lock.RLock()
 	defer s.lock.RUnlock()
 
-	teamCat := s.sidebarCategories[teamID]
+	teamCat := s.categoriesBookmarks.categories[teamID]
 
 	key, err := pickRandomKeyFromMap(teamCat)
 	if err != nil {
@@ -422,18 +464,20 @@ func pickRandomKeyFromMap[K comparable, V any](m map[K]V) (K, error) {
 	return keys[idx], nil
 }
 
-// RandomThread returns a random post.
+// RandomThread returns a random thread. Only the picked thread is cloned.
 func (s *MemStore) RandomThread() (store.ThreadResponseWrapped, error) {
 	s.lock.RLock()
-	threads, err := s.getThreads(false)
-	s.lock.RUnlock()
-	if err != nil {
-		return store.ThreadResponseWrapped{}, err
-	}
-	if len(threads) == 0 {
+	defer s.lock.RUnlock()
+
+	var pick reservoir[*store.ThreadResponseWrapped]
+	s.threads.byId.each(func(_ string, t *store.ThreadResponseWrapped) bool {
+		pick.offer(t)
+		return true
+	})
+	if pick.n == 0 {
 		return store.ThreadResponseWrapped{}, ErrThreadNotFound
 	}
-	return *threads[rand.Intn(len(threads))], nil
+	return *cloneThreadResponse(pick.picked, &store.ThreadResponseWrapped{}), nil
 }
 
 // RandomDraftForTeam returns a random draft of the current user for the given team
@@ -442,7 +486,7 @@ func (s *MemStore) RandomDraftForTeam(teamId string) (*model.Draft, error) {
 	defer s.lock.RUnlock()
 
 	var drafts []*model.Draft
-	for _, draft := range s.drafts[teamId] {
+	for _, draft := range s.draftsScheduled.drafts[teamId] {
 		if draft.UserId == s.user.Id {
 			drafts = append(drafts, draft)
 		}
@@ -460,12 +504,12 @@ func (s *MemStore) GetRandomScheduledPost() (*model.ScheduledPost, error) {
 	defer s.lock.RUnlock()
 
 	// Check if scheduledPosts is empty
-	if len(s.scheduledPosts) == 0 {
+	if len(s.draftsScheduled.scheduledPosts) == 0 {
 		return &model.ScheduledPost{}, ErrScheduledPostStoreEmpty
 	}
 
 	var keys []string
-	for key, innerMap := range s.scheduledPosts {
+	for key, innerMap := range s.draftsScheduled.scheduledPosts {
 		if len(innerMap) > 0 {
 			keys = append(keys, key)
 		}
@@ -475,7 +519,7 @@ func (s *MemStore) GetRandomScheduledPost() (*model.ScheduledPost, error) {
 		return &model.ScheduledPost{}, ErrScheduledPostStoreEmpty
 	}
 
-	selectedInnerMap := s.scheduledPosts[keys[rand.Intn(len(keys))]]
+	selectedInnerMap := s.draftsScheduled.scheduledPosts[keys[rand.Intn(len(keys))]]
 
 	// Pick a random index for the inner map
 	randomInnerIndex := rand.Intn(len(selectedInnerMap))

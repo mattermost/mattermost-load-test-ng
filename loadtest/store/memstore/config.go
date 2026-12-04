@@ -15,6 +15,10 @@ type Config struct {
 	MaxStoredStatuses       int // The maximum number of statuses to be stored.
 	MaxStoredThreads        int // The maximum number of statuses to be stored.
 	MaxStoredReactions      int // The maximum number of reactions to be stored.
+	// TrackPostOrder enables postsInChannel and postsInThread: the ordered ids
+	// of the stored posts of each channel and thread. It is off by default.
+	// The ids are bounded by MaxStoredPosts, since evicting a post drops its id.
+	TrackPostOrder bool
 }
 
 // IsValid checks whether a Config is valid or not.
@@ -38,6 +42,10 @@ func (c *Config) IsValid() error {
 
 	if c.MaxStoredThreads <= 0 {
 		return errors.New("MaxStoredThreads should be > 0")
+	}
+
+	if c.MaxStoredReactions <= 0 {
+		return errors.New("MaxStoredReactions should be > 0")
 	}
 
 	return nil

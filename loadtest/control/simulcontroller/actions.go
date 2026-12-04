@@ -2041,15 +2041,7 @@ func (c *SimulController) reconnectWebSocket(u user.User) control.UserActionResp
 	}
 
 	// All users in state.
-	users, err := u.Store().Users()
-	if err != nil {
-		return control.UserActionResponse{Err: control.NewUserError(err)}
-	}
-
-	userIds := make([]string, len(users))
-	for i, u := range users {
-		userIds[i] = u.Id
-	}
+	userIds := u.Store().UserIds()
 	// Assuming reconnect happened just now.
 	if _, err := u.GetUsersByIds(userIds, time.Now().UnixMilli()); err != nil {
 		return control.UserActionResponse{Err: control.NewUserError(err)}
