@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -352,24 +353,97 @@ func (sshc *Client) Forward(ctx context.Context, listener net.Listener, remoteAd
 }
 
 // Dialer adapts the SSH connection to the dialer interfaces of database
-// drivers such as lib/pq, so connections are made from the remote host.
+// drivers such as lib/pq, so connections are made from the remote host. Its
+// connections support deadlines (see deadlineConn).
 type Dialer struct {
 	Client *Client
 }
 
 // Dial dials address from the remote host.
 func (d Dialer) Dial(network, address string) (net.Conn, error) {
-	return d.Client.client.Dial(network, address)
+	return withDeadlines(d.Client.client.Dial(network, address))
 }
 
 // DialTimeout dials address from the remote host with a timeout.
 func (d Dialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return d.Client.client.DialContext(ctx, network, address)
+	return withDeadlines(d.Client.client.DialContext(ctx, network, address))
 }
 
 // DialContext dials address from the remote host.
 func (d Dialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	return d.Client.client.DialContext(ctx, network, address)
+	return withDeadlines(d.Client.client.DialContext(ctx, network, address))
+}
+
+func withDeadlines(conn net.Conn, err error) (net.Conn, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &deadlineConn{Conn: conn}, nil
+}
+
+// deadlineConn adds deadlines to a connection tunnelled through an SSH
+// channel, which rejects them ("ssh: tcpChan: deadline not supported"), while
+// drivers set one to bound the connection setup (lib/pq with connect_timeout).
+// When a deadline passes the connection is closed, so blocked reads and writes
+// fail; unlike a net.Conn it cannot be used after a timeout.
+type deadlineConn struct {
+	net.Conn
+
+	mu    sync.Mutex
+	read  time.Time
+	write time.Time
+	timer *time.Timer
+}
+
+func (c *deadlineConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.read, c.write = t, t
+	c.arm()
+	return nil
+}
+
+func (c *deadlineConn) SetReadDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.read = t
+	c.arm()
+	return nil
+}
+
+func (c *deadlineConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.write = t
+	c.arm()
+	return nil
+}
+
+// arm schedules closing the connection at the earliest deadline set. The
+// caller holds c.mu.
+func (c *deadlineConn) arm() {
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	deadline := c.read
+	if deadline.IsZero() || (!c.write.IsZero() && c.write.Before(deadline)) {
+		deadline = c.write
+	}
+	if deadline.IsZero() {
+		return
+	}
+	c.timer = time.AfterFunc(time.Until(deadline), func() { _ = c.Conn.Close() })
+}
+
+func (c *deadlineConn) Close() error {
+	c.mu.Lock()
+	if c.timer != nil {
+		c.timer.Stop()
+		c.timer = nil
+	}
+	c.mu.Unlock()
+	return c.Conn.Close()
 }
