@@ -504,6 +504,87 @@ Environment=MM_SERVICEENVIRONMENT=%s
 WantedBy=multi-user.target
 `
 
+// LokiDataDir is where Loki stores its data on the metrics instance. The packaged
+// config uses /tmp/loki, which does not survive reboots.
+const LokiDataDir = "/var/lib/loki"
+
+// lokiLegacyDataDir is where the packaged Loki config keeps its data.
+const lokiLegacyDataDir = "/tmp/loki"
+
+// lokiMigrateCmd creates LokiDataDir (%[1]s) and, on metrics instances that
+// still keep Loki data in the packaged location (%[2]s), stops Loki (which
+// flushes its chunks) and moves the data over, so existing logs stay
+// queryable once Loki restarts with LokiConfig. Loki's storage paths are all
+// relative to path_prefix, so the tree is moved as is.
+const lokiMigrateCmd = `sudo mkdir -p %[1]s && \
+if sudo test -d %[2]s && [ -n "$(sudo ls -A %[2]s 2>/dev/null)" ] && [ -z "$(sudo ls -A %[1]s 2>/dev/null)" ]; then \
+  sudo systemctl stop loki && sudo cp -a %[2]s/. %[1]s/ && sudo rm -rf %[2]s && echo "moved the Loki data from %[2]s to %[1]s"; \
+fi && \
+sudo chown -R loki:loki %[1]s`
+
+// LokiConfig is the packaged loki-local-config.yaml of Loki 3.2.0 with the
+// storage paths moved from /tmp/loki to LokiDataDir, the ingester flushing its
+// chunks on shutdown and usage reporting disabled.
+const LokiConfig = `auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: info
+  grpc_server_max_concurrent_streams: 1000
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /var/lib/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/lib/loki/chunks
+      rules_directory: /var/lib/loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+ingester:
+  wal:
+    flush_on_shutdown: true
+
+ingester_rf1:
+  enabled: false
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+schema_config:
+  configs:
+    - from: 2020-10-24
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+pattern_ingester:
+  enabled: true
+  metric_aggregation:
+    enabled: true
+    loki_address: localhost:3100
+
+ruler:
+  alertmanager_url: http://localhost:9093
+
+frontend:
+  encoding: protobuf
+
+analytics:
+  reporting_enabled: false
+`
+
 const grafanaConfigFile = `
 [auth]
 disable_login_form = false

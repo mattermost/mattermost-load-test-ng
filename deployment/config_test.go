@@ -316,3 +316,45 @@ func TestClusterSubnetIDs(t *testing.T) {
 		require.True(t, someSet.IsAnySet())
 	})
 }
+
+func TestValidateMonitoringConfig(t *testing.T) {
+	base := func() Config {
+		var c Config
+		c.TerraformDBSettings.InstanceEngine = "aurora-postgresql"
+		c.TerraformDBSettings.EnhancedMonitoringInterval = 5
+		c.TerraformDBSettings.ExportPostgresLogsToCloudWatch = true
+		c.TerraformDBSettings.CloudWatchLogsRetentionDays = 30
+		return c
+	}
+
+	c := base()
+	require.NoError(t, c.validateMonitoringConfig())
+	require.True(t, c.TerraformDBSettings.PostgresLogsExportEnabled())
+
+	c = base()
+	c.TerraformDBSettings.EnhancedMonitoringInterval = 2
+	require.Error(t, c.validateMonitoringConfig())
+
+	c = base()
+	c.TerraformDBSettings.EnhancedMonitoringInterval = 0
+	require.NoError(t, c.validateMonitoringConfig())
+
+	c = base()
+	c.TerraformDBSettings.CloudWatchLogsRetentionDays = 31
+	require.Error(t, c.validateMonitoringConfig())
+
+	// The retention does not matter when the logs are not exported.
+	c.TerraformDBSettings.InstanceEngine = "aurora-mysql"
+	require.False(t, c.TerraformDBSettings.PostgresLogsExportEnabled())
+	require.NoError(t, c.validateMonitoringConfig())
+
+	c = base()
+	c.TerraformDBSettings.ClusterIdentifier = "existing"
+	require.False(t, c.TerraformDBSettings.PostgresLogsExportEnabled())
+}
+
+func TestExportSettingsHasDestination(t *testing.T) {
+	require.False(t, ExportSettings{S3Prefix: "x"}.HasDestination())
+	require.True(t, ExportSettings{OutputDir: "out"}.HasDestination())
+	require.True(t, ExportSettings{S3Bucket: "b"}.HasDestination())
+}

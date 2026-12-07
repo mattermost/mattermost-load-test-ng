@@ -230,23 +230,77 @@ func (sshc *Client) Download(src string, dst io.Writer, sudo bool) error {
 		return errors.New("shell quoting not actually implemented. don't use weird paths")
 	}
 
-	sess, err := sshc.client.NewSession()
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-	sess.Stdout = dst
-
 	cmd := fmt.Sprintf("cat '%s'", src)
 	if sudo {
 		cmd = fmt.Sprintf("sudo su -c %q", cmd)
 	}
 
+	return sshc.RunStreaming(cmd, dst)
+}
+
+// RunStreaming runs cmd in a new ssh session and streams its stdout to dst as
+// it is produced. On failure, the returned error includes the tail of the
+// command's stderr.
+func (sshc *Client) RunStreaming(cmd string, dst io.Writer) error {
+	return sshc.RunStreamingContext(context.Background(), cmd, dst)
+}
+
+// RunStreamingContext is RunStreaming, closing the session (which ends the
+// remote command) when ctx is done.
+func (sshc *Client) RunStreamingContext(ctx context.Context, cmd string, dst io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sess, err := sshc.client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = sess.Signal(ssh.SIGTERM)
+			sess.Close()
+		case <-done:
+		}
+	}()
+
+	stderr := &tailBuffer{max: 4096}
+	sess.Stdout = dst
+	sess.Stderr = stderr
+
 	if err := sess.Run(cmd); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
 		return err
 	}
 
 	return nil
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	buf []byte
+	max int
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > b.max {
+		b.buf = b.buf[len(b.buf)-b.max:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	return string(b.buf)
 }
 
 // Close closes the underlying connection.
@@ -257,4 +311,65 @@ func (sshc *Client) Close() error {
 // DialContextF returns the underlying client's DialContext function
 func (sshc *Client) DialContextF() func(context.Context, string, string) (net.Conn, error) {
 	return sshc.client.DialContext
+}
+
+// Forward accepts connections on listener and tunnels each of them through the
+// SSH connection to remoteAddr, until ctx is done or the listener is closed.
+// onErr, if not nil, is called with errors dialing the remote address.
+func (sshc *Client) Forward(ctx context.Context, listener net.Listener, remoteAddr string, onErr func(error)) {
+	go func() {
+		<-ctx.Done()
+		listener.Close()
+	}()
+	for {
+		localConn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		go func(lc net.Conn) {
+			defer lc.Close()
+			remoteConn, err := sshc.client.DialContext(ctx, "tcp", remoteAddr)
+			if err != nil {
+				if onErr != nil {
+					onErr(fmt.Errorf("failed to dial %s: %w", remoteAddr, err))
+				}
+				return
+			}
+			defer remoteConn.Close()
+
+			done := make(chan struct{}, 2)
+			go func() {
+				_, _ = io.Copy(remoteConn, lc)
+				done <- struct{}{}
+			}()
+			go func() {
+				_, _ = io.Copy(lc, remoteConn)
+				done <- struct{}{}
+			}()
+			<-done
+		}(localConn)
+	}
+}
+
+// Dialer adapts the SSH connection to the dialer interfaces of database
+// drivers such as lib/pq, so connections are made from the remote host.
+type Dialer struct {
+	Client *Client
+}
+
+// Dial dials address from the remote host.
+func (d Dialer) Dial(network, address string) (net.Conn, error) {
+	return d.Client.client.Dial(network, address)
+}
+
+// DialTimeout dials address from the remote host with a timeout.
+func (d Dialer) DialTimeout(network, address string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return d.Client.client.DialContext(ctx, network, address)
+}
+
+// DialContext dials address from the remote host.
+func (d Dialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return d.Client.client.DialContext(ctx, network, address)
 }

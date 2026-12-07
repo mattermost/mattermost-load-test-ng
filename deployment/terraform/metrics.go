@@ -321,6 +321,17 @@ func (t *Terraform) setupMetrics(extAgent *ssh.ExtAgent) error {
 		return fmt.Errorf("error upload pyroscope config: output: %s, error: %w", out, err)
 	}
 
+	mlog.Info("Updating Loki config", mlog.String("host", t.output.MetricsServer.GetConnectionIP()))
+	cmd = fmt.Sprintf(lokiMigrateCmd, LokiDataDir, lokiLegacyDataDir)
+	if out, err := sshc.RunCommand(cmd); err != nil {
+		return fmt.Errorf("error running ssh command: cmd: %s, output: %s, err: %v", cmd, out, err)
+	} else if msg := strings.TrimSpace(string(out)); msg != "" {
+		mlog.Info(msg)
+	}
+	if out, err := sshc.Upload(strings.NewReader(LokiConfig), "/etc/loki/config.yml", true); err != nil {
+		return fmt.Errorf("error upload loki config: output: %s, error: %w", out, err)
+	}
+
 	metricsHostsFile := fmt.Sprintf(metricsHosts, hosts)
 	rdr = strings.NewReader(metricsHostsFile)
 	if out, err := sshc.Upload(rdr, "/etc/hosts", true); err != nil {
@@ -341,6 +352,12 @@ func (t *Terraform) setupMetrics(extAgent *ssh.ExtAgent) error {
 
 	mlog.Info("Starting Pyroscope", mlog.String("host", t.output.MetricsServer.GetConnectionIP()))
 	cmd = "sudo systemctl restart pyroscope"
+	if out, err := sshc.RunCommand(cmd); err != nil {
+		return fmt.Errorf("error running ssh command: cmd: %s, output: %s, err: %v", cmd, out, err)
+	}
+
+	mlog.Info("Starting Loki", mlog.String("host", t.output.MetricsServer.GetConnectionIP()))
+	cmd = "sudo systemctl restart loki"
 	if out, err := sshc.RunCommand(cmd); err != nil {
 		return fmt.Errorf("error running ssh command: cmd: %s, output: %s, err: %v", cmd, out, err)
 	}

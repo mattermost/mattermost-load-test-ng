@@ -62,8 +62,16 @@ type Terraform struct {
 	output      *Output
 	initialized bool
 	genValues   *GeneratedValues
-	awsCfg      aws.Config
-	awsCfgMut   sync.Mutex
+	// genValuesMut serializes UpdateGeneratedValues calls within this process.
+	genValuesMut sync.Mutex
+	// rdsMonitoringRoleARN is the Enhanced Monitoring role passed to the
+	// apply; empty disables Enhanced Monitoring.
+	rdsMonitoringRoleARN string
+	// postgresLogsExportUnavailable disables the PostgreSQL logs export when
+	// its CloudWatch Logs group could not be prepared.
+	postgresLogsExportUnavailable bool
+	awsCfg                        aws.Config
+	awsCfgMut                     sync.Mutex
 }
 
 // New returns a new Terraform instance.
@@ -160,6 +168,9 @@ func (t *Terraform) Create(extAgent *ssh.ExtAgent, initData bool) error {
 		t.config.MattermostDownloadURL = latestReleaseURL
 		uploadBinary = true
 	}
+
+	t.ensurePostgresLogGroup()
+	t.ensureRDSMonitoringRole()
 
 	var params []string
 	params = append(params, "apply")

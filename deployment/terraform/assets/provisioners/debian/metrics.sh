@@ -9,7 +9,7 @@ do
       # Note: commands below are expected to be either idempotent or generally safe to be run more than once.
       echo "Attempt ${n}"
       sudo apt-get -y update && \
-      sudo apt-get install -y prometheus && \
+      sudo apt-get install -y prometheus zstd && \
       sudo systemctl enable prometheus && \
       sudo apt-get install -y adduser libfontconfig1 musl && \
       wget https://dl.grafana.com/oss/release/grafana_11.6.1_amd64.deb && \
@@ -41,6 +41,8 @@ do
       # Install Loki
       wget https://github.com/grafana/loki/releases/download/v3.2.0/loki_3.2.0_amd64.deb && \
       sudo dpkg -i loki_3.2.0_amd64.deb && \
+      sudo mkdir -p /var/lib/loki && \
+      sudo chown -R loki:loki /var/lib/loki && \
       sudo systemctl start loki
       exit 0
    n=$((n+1))

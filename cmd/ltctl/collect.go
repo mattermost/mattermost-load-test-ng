@@ -6,21 +6,19 @@ package main
 import (
 	"archive/tar"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
+	"github.com/mattermost/mattermost-load-test-ng/deployment/export"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform/ssh"
-	"github.com/mattermost/mattermost/server/public/model"
 
 	"github.com/spf13/cobra"
 )
@@ -208,36 +206,13 @@ func collect(config deployment.Config, deploymentId string, outputName string) e
 	}
 
 	for instance := range clients {
-		switch {
-		case strings.HasPrefix(instance, "proxy"):
-			addFile(instance, "/var/log/nginx/error.log", true, nil)
-			addFile(instance, "/etc/nginx/nginx.conf", false, nil)
-			addFile(instance, "/etc/nginx/sites-enabled/mattermost", false, nil)
-		case strings.HasPrefix(instance, "app"):
-			addFile(instance, "/opt/mattermost/logs/mattermost.log", true, nil)
-			addFile(instance, "/opt/mattermost/config/config.json", false, func(input []byte) ([]byte, error) {
-				var cfg model.Config
-				if err := json.Unmarshal(input, &cfg); err != nil {
-					return nil, fmt.Errorf("failed to unmarshal MM configuration: %w", err)
-				}
-				cfg.Sanitize(nil, nil)
-				sanitizedCfg, err := json.MarshalIndent(cfg, "", "  ")
-				if err != nil {
-					return nil, fmt.Errorf("failed to sanitize MM configuration: %w", err)
-				}
-				return sanitizedCfg, nil
-			})
-		case strings.HasPrefix(instance, "agent"):
-			addFile(instance, t.ExpandWithUser("/home/{{.Username}}/mattermost-load-test-ng/ltagent.log"), true, nil)
-		case instance == "coordinator":
-			addFile(instance, t.ExpandWithUser("/home/{{.Username}}/mattermost-load-test-ng/ltcoordinator.log"), true, nil)
-			addFile(instance, t.ExpandWithUser("/home/{{.Username}}/mattermost-load-test-ng/config/config.json"), false, nil)
-			addFile(instance, t.ExpandWithUser("/home/{{.Username}}/mattermost-load-test-ng/config/coordinator.json"), false, nil)
-			addFile(instance, t.ExpandWithUser("/home/{{.Username}}/mattermost-load-test-ng/config/simplecontroller.json"), false, nil)
-			addFile(instance, t.ExpandWithUser("/home/{{.Username}}/mattermost-load-test-ng/config/simulcontroller.json"), false, nil)
-			continue
+		for _, item := range export.CollectPlan(instance, t.ExpandWithUser) {
+			if item.Cmd != "" {
+				addCmd(instance, item.Cmd, item.OutputName, item.Compress, item.Modifier)
+				continue
+			}
+			addFile(instance, item.Src, item.Compress, item.Modifier)
 		}
-		addCmd(instance, "sudo dmesg", "dmesg.out", false, nil)
 	}
 
 	var wg sync.WaitGroup
