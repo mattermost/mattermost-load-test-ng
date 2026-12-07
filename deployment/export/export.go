@@ -52,6 +52,8 @@ type Result struct {
 	CriticalFailed []string
 	// UploadFailed lists objects that could not be uploaded to S3.
 	UploadFailed []string
+	// Skipped maps the components that were not exported to the reason.
+	Skipped map[string]string
 }
 
 // OK reports whether every component succeeded and every object was stored.
@@ -67,6 +69,12 @@ type partialError struct{ err error }
 
 func (p partialError) Error() string { return p.err.Error() }
 func (p partialError) Unwrap() error { return p.err }
+
+// skippedError is returned by a component with nothing to export because the
+// feature it reads was disabled: it is recorded as skipped, not failed.
+type skippedError struct{ reason string }
+
+func (s skippedError) Error() string { return s.reason }
 
 // expandComponents resolves component names and groups.
 func expandComponents(names []string) ([]string, error) {
@@ -240,6 +248,7 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 			continue
 		}
 		if reason := unavailableReason(env, comp); reason != "" {
+			mlog.Info("skipping component", mlog.String("component", comp), mlog.String("reason", reason))
 			results[comp] = &ComponentResult{Status: StatusSkipped, Error: reason, Finished: time.Now().UTC()}
 			continue
 		}
@@ -277,9 +286,13 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 			Finished: time.Now().UTC(),
 		}
 		var partial partialError
+		var skipped skippedError
 		switch {
 		case err == nil:
 			res.Status = StatusOK
+		case errors.As(err, &skipped):
+			res.Status = StatusSkipped
+			res.Error = skipped.reason
 		case errors.As(err, &partial):
 			res.Status = StatusPartial
 			res.Error = err.Error()
@@ -287,9 +300,12 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 			res.Status = StatusFailed
 			res.Error = err.Error()
 		}
-		if err != nil {
+		switch {
+		case res.Status == StatusSkipped:
+			mlog.Info("component skipped", mlog.String("component", name), mlog.String("reason", res.Error))
+		case err != nil:
 			mlog.Error("component export failed", mlog.String("component", name), mlog.String("status", res.Status), mlog.Err(err))
-		} else {
+		default:
 			mlog.Info("component exported", mlog.String("component", name), mlog.String("duration", res.Duration))
 		}
 		resMut.Lock()
@@ -404,6 +420,12 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 	sort.Strings(names)
 	for _, name := range names {
 		res := results[name]
+		if res.Status == StatusSkipped {
+			if result.Skipped == nil {
+				result.Skipped = map[string]string{}
+			}
+			result.Skipped[name] = res.Error
+		}
 		if res.Status == StatusFailed || res.Status == StatusPartial {
 			result.Failed = append(result.Failed, name)
 			if res.Critical {

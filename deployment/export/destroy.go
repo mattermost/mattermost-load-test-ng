@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform"
@@ -84,6 +85,14 @@ func BeforeDestroy(ctx context.Context, t *terraform.Terraform, deploymentID str
 func LogResult(res *Result) {
 	for dest, root := range res.Roots {
 		mlog.Info("Export written", mlog.String("destination", dest), mlog.String("location", root))
+	}
+	skipped := make([]string, 0, len(res.Skipped))
+	for name := range res.Skipped {
+		skipped = append(skipped, name)
+	}
+	sort.Strings(skipped)
+	for _, name := range skipped {
+		mlog.Info("Component not exported", mlog.String("component", name), mlog.String("reason", res.Skipped[name]))
 	}
 	if len(res.Failed) > 0 {
 		mlog.Warn("Some components failed to export", mlog.String("components", strings.Join(res.Failed, ", ")))

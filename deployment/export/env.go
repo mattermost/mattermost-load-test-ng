@@ -241,14 +241,16 @@ func enrichResources(ctx context.Context, cfg aws.Config, clusterName string, re
 				if res.DBInstances[i].DBIResourceID == "" {
 					res.DBInstances[i].DBIResourceID = aws.ToString(inst.DbiResourceId)
 				}
+				res.DBInstances[i].MonitoringInterval = inst.MonitoringInterval
 				if inst.InstanceCreateTime != nil && inst.InstanceCreateTime.Before(earliest) {
 					earliest = *inst.InstanceCreateTime
 				}
 			} else if len(res.DBInstances) == 0 || strings.HasPrefix(id, clusterName+"-db-") {
 				res.DBInstances = append(res.DBInstances, DBInstance{
-					Identifier:    id,
-					DBIResourceID: aws.ToString(inst.DbiResourceId),
-					Endpoint:      endpointAddress(inst.Endpoint),
+					Identifier:         id,
+					DBIResourceID:      aws.ToString(inst.DbiResourceId),
+					Endpoint:           endpointAddress(inst.Endpoint),
+					MonitoringInterval: inst.MonitoringInterval,
 				})
 				if inst.InstanceCreateTime != nil && inst.InstanceCreateTime.Before(earliest) {
 					earliest = *inst.InstanceCreateTime

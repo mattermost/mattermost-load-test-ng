@@ -18,7 +18,7 @@ exported data, long after the deployment is destroyed.
 | `collect` | What `ltctl collect` gathers: logs, configs and system info of every instance | Mattermost config with secrets removed |
 | `aws-cloudwatch` | Every CloudWatch metric of the RDS instances and cluster, EC2 instances, EBS volumes, ElastiCache and OpenSearch, with Average/Minimum/Maximum/Sum | Highest resolution CloudWatch still has |
 | `aws-pi` | Performance Insights: DB load by wait event, SQL, user, host, application...; every OS and DB counter metric at 1 minute; DB load at 1 second during the load-test runs; the top SQL with their full text | |
-| `aws-enhanced-monitoring` | RDS Enhanced Monitoring OS metrics (per process too) | Raw JSON and as metrics |
+| `aws-enhanced-monitoring` | RDS Enhanced Monitoring OS metrics (per process too) | Raw JSON and as metrics. Skipped, with a log line, for DB instances where Enhanced Monitoring is disabled |
 | `aws-rds-logs` | PostgreSQL logs | From CloudWatch Logs, or from the instances when not published there |
 | `aws-metadata` | Instance types, volumes, DB cluster and instance settings, DB parameter groups, RDS events | |
 | `mattermost` | A summary of the Mattermost database (below) and DB health data of every DB instance | PostgreSQL only |
@@ -26,6 +26,15 @@ exported data, long after the deployment is destroyed.
 The CloudWatch, Performance Insights and Enhanced Monitoring metrics are also
 converted to Prometheus metrics (`cloudwatch_*`, `pi_*`, `rds_os_*`) so the
 viewer can graph them next to the load-test metrics.
+
+A component whose feature is disabled for the deployment (no metrics instance,
+Performance Insights or Enhanced Monitoring turned off, ...) is skipped instead
+of failing the export: the reason is logged and recorded in the manifest, and
+the rest is exported as usual. For example, with `EnhancedMonitoringInterval`
+set to 0 (or when its IAM role could not be set up), the export logs
+`component skipped component=aws-enhanced-monitoring reason="Enhanced Monitoring
+is disabled on the DB instances (...)"` and the viewer leaves out the Enhanced
+Monitoring panels. Data recorded while it was still enabled is exported.
 
 ### Mattermost summary
 

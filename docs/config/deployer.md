@@ -355,7 +355,7 @@ If set to true enables performance insights for the created DB instances.
 
 *int*
 
-The interval, in seconds, at which RDS Enhanced Monitoring collects OS metrics of the DB instances. Valid values are 0 (disabled), 1, 5, 10, 15, 30 and 60. Defaults to 5. RDS sends them through the IAM role `mattermost-loadtest-rds-monitoring`, which `ltctl deployment create` creates once per AWS account and shares between deployments; without the IAM permissions to read or create it, Enhanced Monitoring is disabled with a warning. These metrics are kept by `ltctl results export`; see [Exporting results](../results_export.md).
+The interval, in seconds, at which RDS Enhanced Monitoring collects OS metrics of the DB instances. Valid values are 0 (disabled), 1, 5, 10, 15, 30 and 60. Defaults to 5. RDS sends them through the IAM role `mattermost-loadtest-rds-monitoring`, which `ltctl deployment create` creates once per AWS account and shares between deployments; without the IAM permissions to read or create it, Enhanced Monitoring is disabled with a warning. When it is disabled, `ltctl results export` skips these metrics and logs why, instead of failing. These metrics are kept by `ltctl results export`; see [Exporting results](../results_export.md).
 
 ### ExportPostgresLogsToCloudWatch
 

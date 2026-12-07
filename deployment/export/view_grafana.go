@@ -378,6 +378,12 @@ func promTS(ds, title, unit string, targets ...[2]string) map[string]any {
 	}
 }
 
+// exportedComponent reports whether the export holds data of a component.
+func exportedComponent(m *Manifest, comp string) bool {
+	res := m.Components[comp]
+	return res != nil && (res.Status == StatusOK || res.Status == StatusPartial)
+}
+
 func awsDashboard(ds string, m *Manifest, from, to time.Time) map[string]any {
 	b := &dashboardBuilder{}
 	db := `{role="db"}`
@@ -419,13 +425,16 @@ func awsDashboard(ds string, m *Manifest, from, to time.Time) map[string]any {
 	b.add(promTS(ds, "DB load, 1 s resolution (during runs)", "short",
 		[2]string{`sum by (instance) (pi_db_load_avg_1s{group=""})`, "{{instance}}"}), 24, 8)
 
-	b.row("RDS Enhanced Monitoring (OS)")
-	b.add(promTS(ds, "OS CPU", "percent",
-		[2]string{"rds_os_cpu_utilization_total", "{{instance}}"}), 8, 8)
-	b.add(promTS(ds, "Load average (1m)", "short",
-		[2]string{"rds_os_load_average_minute_one", "{{instance}}"}), 8, 8)
-	b.add(promTS(ds, "Free memory", "kbytes",
-		[2]string{"rds_os_memory_free", "{{instance}}"}), 8, 8)
+	// Left out when Enhanced Monitoring was disabled (or not exported).
+	if exportedComponent(m, CompAWSEnhancedMonitor) {
+		b.row("RDS Enhanced Monitoring (OS)")
+		b.add(promTS(ds, "OS CPU", "percent",
+			[2]string{"rds_os_cpu_utilization_total", "{{instance}}"}), 8, 8)
+		b.add(promTS(ds, "Load average (1m)", "short",
+			[2]string{"rds_os_load_average_minute_one", "{{instance}}"}), 8, 8)
+		b.add(promTS(ds, "Free memory", "kbytes",
+			[2]string{"rds_os_memory_free", "{{instance}}"}), 8, 8)
+	}
 
 	b.row("EC2 (CloudWatch)")
 	b.add(promTS(ds, "CPU utilization", "percent",

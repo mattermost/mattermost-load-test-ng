@@ -132,6 +132,9 @@ type DBInstance struct {
 	DBIResourceID string `json:"dbi_resource_id,omitempty"`
 	Endpoint      string `json:"endpoint,omitempty"`
 	Writer        bool   `json:"writer"`
+	// MonitoringInterval is the Enhanced Monitoring interval of the instance
+	// in seconds (0: disabled), or nil when unknown.
+	MonitoringInterval *int32 `json:"monitoring_interval,omitempty"`
 }
 
 // ComponentResult is the outcome of exporting one component.
