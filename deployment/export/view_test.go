@@ -6,8 +6,10 @@ package export
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -300,4 +302,35 @@ func TestViewerRebuildsChangedData(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(v.work, "data", CompLoki, "chunks", "a"))
 	require.FileExists(t, filepath.Join(v.work, "data", CompLoki, "chunks", "b"))
 	require.NoFileExists(t, pgFile)
+}
+
+func TestViewerChoosePort(t *testing.T) {
+	ctx := context.Background()
+	v := &viewer{work: t.TempDir(), project: "ltview-test"}
+	occupy := func(port int) {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		require.NoError(t, err)
+		t.Cleanup(func() { l.Close() })
+	}
+
+	first, err := v.choosePort(ctx, 0)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, first, DefaultViewerPort)
+	require.NotEqual(t, 3000, first)
+
+	// A busy port is skipped.
+	occupy(first)
+	next, err := v.choosePort(ctx, 0)
+	require.NoError(t, err)
+	require.Greater(t, next, first)
+
+	// An explicit port in use by something else is refused.
+	_, err = v.choosePort(ctx, first)
+	require.ErrorContains(t, err, "already in use")
+
+	// The port of the previous run is reused while free.
+	require.NoError(t, os.WriteFile(filepath.Join(v.work, viewerPortFile), []byte(strconv.Itoa(next)+"\n"), 0o644))
+	got, err := v.choosePort(ctx, 0)
+	require.NoError(t, err)
+	require.Equal(t, next, got)
 }

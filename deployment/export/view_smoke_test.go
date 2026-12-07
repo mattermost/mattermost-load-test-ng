@@ -81,8 +81,8 @@ func TestViewerSmoke(t *testing.T) {
 	require.NoError(t, err)
 	write(ManifestName, string(data))
 
-	const port = 3999
-	grafana, err := View(ctx, ViewOptions{Source: root, Port: port})
+	// No port: the viewer picks a free one away from the standard ports.
+	grafana, err := View(ctx, ViewOptions{Source: root})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = View(context.Background(), ViewOptions{Source: root, Down: true})

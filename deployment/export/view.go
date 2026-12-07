@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path"
@@ -55,7 +56,9 @@ const (
 type ViewOptions struct {
 	// Source is an export root: a local directory or an s3:// URL.
 	Source string
-	// Port is the host port of Grafana (bound to 127.0.0.1).
+	// Port is the host port of Grafana (bound to 127.0.0.1). If 0, the port
+	// of the previous run is reused, else the first free port from
+	// DefaultViewerPort. The other services publish no host port.
 	Port int
 	// Down stops the viewer instead of starting it.
 	Down bool
@@ -80,9 +83,6 @@ type viewer struct {
 // View starts (or stops) a local docker compose stack to browse an export.
 // It returns the Grafana URL.
 func View(ctx context.Context, opts ViewOptions) (string, error) {
-	if opts.Port == 0 {
-		opts.Port = 3000
-	}
 	root := opts.Source
 	if strings.HasPrefix(root, "s3://") {
 		var err error
@@ -126,13 +126,76 @@ func View(ctx context.Context, opts ViewOptions) (string, error) {
 		return "", v.compose(ctx, "down")
 	}
 
-	if err := v.prepare(ctx, opts.Port); err != nil {
+	port, err := v.choosePort(ctx, opts.Port)
+	if err != nil {
+		return "", err
+	}
+	if err := v.prepare(ctx, port); err != nil {
 		return "", err
 	}
 	if err := v.compose(ctx, "up", "-d", "--remove-orphans"); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d", opts.Port), nil
+	if err := os.WriteFile(filepath.Join(v.work, viewerPortFile), []byte(strconv.Itoa(port)+"\n"), 0o644); err != nil {
+		mlog.Warn("failed to save the viewer port", mlog.Err(err))
+	}
+	return fmt.Sprintf("http://127.0.0.1:%d", port), nil
+}
+
+// DefaultViewerPort is where the viewer looks for a free Grafana port: away
+// from the standard ports (Grafana's 3000...) of services likely running on
+// the same machine, and below the Linux ephemeral port range.
+const DefaultViewerPort = 23000
+
+const (
+	viewerPortFile  = ".port"
+	viewerPortRange = 100
+)
+
+// choosePort returns the host port for Grafana: the requested one, else the
+// one of the previous run if still usable, else the first free port from
+// DefaultViewerPort.
+func (v *viewer) choosePort(ctx context.Context, requested int) (int, error) {
+	if requested != 0 {
+		if !portFree(requested) && !v.running(ctx) {
+			return 0, fmt.Errorf("port %d is already in use: pick another one with --port", requested)
+		}
+		return requested, nil
+	}
+	if data, err := os.ReadFile(filepath.Join(v.work, viewerPortFile)); err == nil {
+		if saved, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && saved > 0 {
+			if portFree(saved) || v.running(ctx) {
+				return saved, nil
+			}
+		}
+	}
+	for p := DefaultViewerPort; p < DefaultViewerPort+viewerPortRange; p++ {
+		if portFree(p) {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("no free port in %d-%d: pick one with --port", DefaultViewerPort, DefaultViewerPort+viewerPortRange-1)
+}
+
+// portFree reports whether nothing listens on the local port.
+func portFree(port int) bool {
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
+}
+
+// running reports whether the Grafana container of this viewer is up (and so
+// holds its port).
+func (v *viewer) running(ctx context.Context) bool {
+	file := filepath.Join(v.work, "docker-compose.yml")
+	if _, err := os.Stat(file); err != nil {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, "docker", "compose", "-p", v.project, "-f", file, "ps", "-q", "grafana").Output()
+	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
 func checkDocker(ctx context.Context) error {

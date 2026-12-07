@@ -174,7 +174,7 @@ func resultsCommand() *cobra.Command {
 		RunE:    RunResultsViewCmdF,
 	}
 	viewCmd.Flags().Bool("down", false, "stop the viewer of this export")
-	viewCmd.Flags().Int("port", 3000, "local port for Grafana (bound to 127.0.0.1)")
+	viewCmd.Flags().Int("port", 0, fmt.Sprintf("local port for Grafana, bound to 127.0.0.1 (default: the port of the previous run, else the first free one from %d)", export.DefaultViewerPort))
 
 	resultsCmd.AddCommand(exportCmd, viewCmd)
 	return resultsCmd
