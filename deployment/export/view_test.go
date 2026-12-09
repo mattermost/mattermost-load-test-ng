@@ -333,4 +333,23 @@ func TestViewerChoosePort(t *testing.T) {
 	got, err := v.choosePort(ctx, 0)
 	require.NoError(t, err)
 	require.Equal(t, next, got)
+
+	// While the viewer runs on first (busy), it keeps that port and may be
+	// asked for it, but not for another busy port.
+	got, err = v.pickPort(0, first)
+	require.NoError(t, err)
+	require.Equal(t, first, got)
+	got, err = v.pickPort(first, first)
+	require.NoError(t, err)
+	require.Equal(t, first, got)
+	occupy(next)
+	_, err = v.pickPort(next, first)
+	require.ErrorContains(t, err, "already in use")
+}
+
+func TestParsePublishedPort(t *testing.T) {
+	require.Equal(t, 23000, parsePublishedPort("127.0.0.1:23000\n"))
+	require.Equal(t, 23001, parsePublishedPort("0.0.0.0:23001\n[::]:23001\n"))
+	require.Equal(t, 0, parsePublishedPort(":0\n"))
+	require.Equal(t, 0, parsePublishedPort(""))
 }

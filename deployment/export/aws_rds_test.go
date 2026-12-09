@@ -121,11 +121,36 @@ func TestExportEnhancedMonitoring(t *testing.T) {
 		require.Empty(t, out.names())
 	})
 
-	t.Run("disabled from the config when the instances are unknown", func(t *testing.T) {
-		env := newEnv(fakeCWLogs(t, map[string][]string{}), deployment.TerraformDBSettings{EnhancedMonitoringInterval: 0},
+	t.Run("unknown state without data is skipped, whatever the config", func(t *testing.T) {
+		env := newEnv(fakeCWLogs(t, map[string][]string{}), deployment.TerraformDBSettings{EnhancedMonitoringInterval: 5, ClusterIdentifier: "existing"},
 			DBInstance{Identifier: "db-0", DBIResourceID: "db-A"})
 		var skipped skippedError
 		require.ErrorAs(t, exportEnhancedMonitoring(ctx, env, &memOutput{}), &skipped)
+	})
+
+	t.Run("unknown state with data is exported", func(t *testing.T) {
+		out := &memOutput{}
+		env := newEnv(fakeCWLogs(t, map[string][]string{"db-A": {sample}}), deployment.TerraformDBSettings{},
+			DBInstance{Identifier: "db-0", DBIResourceID: "db-A"})
+		require.NoError(t, exportEnhancedMonitoring(ctx, env, out))
+		require.Contains(t, out.names(), "aws/enhanced-monitoring/db-A.jsonl.zst")
+	})
+
+	t.Run("unknown resource IDs fail rather than pass empty", func(t *testing.T) {
+		env := newEnv(fakeCWLogs(t, map[string][]string{}), deployment.TerraformDBSettings{},
+			DBInstance{Identifier: "db-0"},
+			DBInstance{Identifier: "db-1", DBIResourceID: "db-B", MonitoringInterval: interval(0)})
+		err := exportEnhancedMonitoring(ctx, env, &memOutput{})
+		require.ErrorContains(t, err, "db-0: unknown DbiResourceId")
+		var skipped skippedError
+		require.False(t, errors.As(err, &skipped))
+		var partial partialError
+		require.False(t, errors.As(err, &partial))
+
+		env = newEnv(fakeCWLogs(t, map[string][]string{"db-B": {sample}}), deployment.TerraformDBSettings{},
+			DBInstance{Identifier: "db-0"},
+			DBInstance{Identifier: "db-1", DBIResourceID: "db-B", MonitoringInterval: interval(5)})
+		require.ErrorAs(t, exportEnhancedMonitoring(ctx, env, &memOutput{}), &partial)
 	})
 
 	t.Run("disabled instances are skipped, enabled ones exported", func(t *testing.T) {

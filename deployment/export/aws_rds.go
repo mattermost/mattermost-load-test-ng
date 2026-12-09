@@ -20,7 +20,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
-	"github.com/mattermost/mattermost-load-test-ng/deployment"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform"
 	"github.com/mattermost/mattermost/server/public/shared/mlog"
 )
@@ -53,14 +52,12 @@ func isResourceNotFound(err error) bool {
 	return errors.As(err, &nf)
 }
 
-// enhancedMonitoringOff reports whether Enhanced Monitoring is disabled on a
-// DB instance: from the instance itself when known, else from the deployer
-// config (only for clusters the deployment creates).
-func enhancedMonitoringOff(cfg *deployment.Config, inst DBInstance) bool {
-	if inst.MonitoringInterval != nil {
-		return *inst.MonitoringInterval == 0
-	}
-	return cfg.TerraformDBSettings.ClusterIdentifier == "" && cfg.TerraformDBSettings.EnhancedMonitoringInterval == 0
+// enhancedMonitoringOn reports whether Enhanced Monitoring is known to be
+// enabled on a DB instance. The deployer config cannot tell: the deployment
+// creates the instances without it when it uses an existing cluster or cannot
+// get the monitoring role.
+func enhancedMonitoringOn(inst DBInstance) bool {
+	return inst.MonitoringInterval != nil && *inst.MonitoringInterval > 0
 }
 
 // emStreamExists reports whether RDS ever wrote Enhanced Monitoring data for
@@ -86,8 +83,9 @@ func emStreamExists(ctx context.Context, client *cloudwatchlogs.Client, dbiResou
 
 // exportEnhancedMonitoring exports the RDS Enhanced Monitoring OS metrics,
 // stored by RDS in the RDSOSMetrics log group (one stream per DbiResourceId).
-// Instances with Enhanced Monitoring disabled are skipped and logged; when it
-// is disabled on all of them the component is skipped rather than failed.
+// Instances with Enhanced Monitoring disabled and no data are skipped and
+// logged; when that holds for all of them the component is skipped rather
+// than failed.
 func exportEnhancedMonitoring(ctx context.Context, env *Env, out Output) error {
 	client := cloudwatchlogs.NewFromConfig(env.AWS)
 	set := newMetricSet()
@@ -97,9 +95,11 @@ func exportEnhancedMonitoring(ctx context.Context, env *Env, out Output) error {
 
 	for _, inst := range env.Resources.DBInstances {
 		if inst.DBIResourceID == "" {
+			errs = append(errs, fmt.Errorf("%s: unknown DbiResourceId", inst.Identifier))
 			continue
 		}
-		off := enhancedMonitoringOff(env.Config, inst)
+		// Off, or unknown when the instance lookup failed.
+		off := !enhancedMonitoringOn(inst)
 		if off {
 			// Data may still exist from when it was enabled: only skip the
 			// instance when RDS never wrote any.
@@ -109,7 +109,7 @@ func exportEnhancedMonitoring(ctx context.Context, env *Env, out Output) error {
 				continue
 			}
 			if !exists {
-				mlog.Info("Enhanced Monitoring is disabled on the DB instance, skipping its OS metrics", mlog.String("instance", inst.Identifier))
+				mlog.Info("Enhanced Monitoring is disabled or never ran on the DB instance, skipping its OS metrics", mlog.String("instance", inst.Identifier))
 				disabled = append(disabled, inst.Identifier)
 				continue
 			}
@@ -155,7 +155,7 @@ func exportEnhancedMonitoring(ctx context.Context, env *Env, out Output) error {
 		return partialError{errors.Join(errs...)}
 	}
 	if exported == 0 && len(disabled) > 0 {
-		return skippedError{fmt.Sprintf("Enhanced Monitoring is disabled on the DB instances (%s): set TerraformDBSettings.EnhancedMonitoringInterval > 0 to collect OS metrics", strings.Join(disabled, ", "))}
+		return skippedError{fmt.Sprintf("Enhanced Monitoring is disabled or never ran on the DB instances (%s): set TerraformDBSettings.EnhancedMonitoringInterval > 0 to collect OS metrics", strings.Join(disabled, ", "))}
 	}
 	return nil
 }

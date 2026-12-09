@@ -153,20 +153,28 @@ const (
 )
 
 // choosePort returns the host port for Grafana: the requested one, else the
-// one of the previous run if still usable, else the first free port from
-// DefaultViewerPort.
+// one of the running viewer or of the previous run if still free, else the
+// first free port from DefaultViewerPort.
 func (v *viewer) choosePort(ctx context.Context, requested int) (int, error) {
+	return v.pickPort(requested, v.publishedPort(ctx))
+}
+
+// pickPort is choosePort given the port the running viewer publishes (0 when
+// it is not running). Only that port may be busy: anything else holding the
+// requested port would make the startup fail after the viewer was stopped.
+func (v *viewer) pickPort(requested, current int) (int, error) {
 	if requested != 0 {
-		if !portFree(requested) && !v.running(ctx) {
+		if requested != current && !portFree(requested) {
 			return 0, fmt.Errorf("port %d is already in use: pick another one with --port", requested)
 		}
 		return requested, nil
 	}
+	if current != 0 {
+		return current, nil
+	}
 	if data, err := os.ReadFile(filepath.Join(v.work, viewerPortFile)); err == nil {
-		if saved, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && saved > 0 {
-			if portFree(saved) || v.running(ctx) {
-				return saved, nil
-			}
+		if saved, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && saved > 0 && portFree(saved) {
+			return saved, nil
 		}
 	}
 	for p := DefaultViewerPort; p < DefaultViewerPort+viewerPortRange; p++ {
@@ -187,15 +195,34 @@ func portFree(port int) bool {
 	return true
 }
 
-// running reports whether the Grafana container of this viewer is up (and so
-// holds its port).
-func (v *viewer) running(ctx context.Context) bool {
+// publishedPort returns the host port that the running Grafana container of
+// this viewer publishes, or 0 when it is not running.
+func (v *viewer) publishedPort(ctx context.Context) int {
 	file := filepath.Join(v.work, "docker-compose.yml")
 	if _, err := os.Stat(file); err != nil {
-		return false
+		return 0
 	}
-	out, err := exec.CommandContext(ctx, "docker", "compose", "-p", v.project, "-f", file, "ps", "-q", "grafana").Output()
-	return err == nil && strings.TrimSpace(string(out)) != ""
+	// 3000 is Grafana's port in the container (see the compose template).
+	out, err := exec.CommandContext(ctx, "docker", "compose", "-p", v.project, "-f", file, "port", "grafana", "3000").Output()
+	if err != nil {
+		return 0
+	}
+	return parsePublishedPort(string(out))
+}
+
+// parsePublishedPort parses the output of `docker compose port` (e.g.
+// "127.0.0.1:23000"), returning 0 when it has no port.
+func parsePublishedPort(out string) int {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	_, p, err := net.SplitHostPort(strings.TrimSpace(line))
+	if err != nil {
+		return 0
+	}
+	port, err := strconv.Atoi(p)
+	if err != nil || port < 0 {
+		return 0
+	}
+	return port
 }
 
 func checkDocker(ctx context.Context) error {

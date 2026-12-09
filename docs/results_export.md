@@ -15,7 +15,7 @@ ltctl results export --s3-bucket my-bucket
 - Output: `<dir>/<cluster>/<UTC start>/`. No `manifest.json` means incomplete.
 - Prometheus, Loki and Pyroscope stop for a few minutes while archiving; a guard unit restarts them.
 - `--skip <components>` (or groups `metrics-node`, `aws`); `--resume <export dir>`; `--exact-counts`; `--deployment-id` + `--comparison-config` for comparisons.
-- Fails if a component fails. Disabled features (e.g. Enhanced Monitoring off) are skipped and logged.
+- Fails if a component fails. Disabled features with no data (e.g. Enhanced Monitoring off) are skipped and logged.
 
 | Component | Content |
 |---|---|
@@ -29,7 +29,7 @@ ltctl results export --s3-bucket my-bucket
 | `aws-metadata` | Instance, volume, DB and parameter settings; RDS events |
 | `mattermost` | DB summary as CSVs (PostgreSQL only) |
 
-The `mattermost` component has counts and distributions of users, teams, channels, posts, threads, files, ABAC policies and so on, plus DB health stats. It runs read-only on a reader instance. Large tables are estimated unless `--exact-counts` is set. It is not a DB copy: take a snapshot or `pg_dump` for that.
+The `mattermost` component has counts and distributions of users, teams, channels, posts, threads, files, ABAC policies and so on, plus DB health stats. It runs read-only: summary queries on a reader (the writer if there is none), health queries on every instance. Large tables are estimated unless `--exact-counts` is set. It is not a DB copy: take a snapshot or `pg_dump` for that.
 
 ### On destroy
 
