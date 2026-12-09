@@ -244,5 +244,7 @@ func DestroyComparisonCmdF(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to initialize comparison object: %w", err)
 	}
 
-	return cmp.Destroy(maintainMetrics)
+	skipExport, _ := cmd.Flags().GetBool("skip-export")
+
+	return cmp.Destroy(maintainMetrics, skipExport)
 }

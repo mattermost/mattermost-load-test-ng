@@ -6,16 +6,16 @@ variable "cluster_vpc_id" {
 
 variable "cluster_subnet_ids" {
   type = object({
-    app = list(string)
-    job = list(string)
-    proxy = list(string)
-    agent = list(string)
+    app           = list(string)
+    job           = list(string)
+    proxy         = list(string)
+    agent         = list(string)
     elasticsearch = list(string)
-    metrics = list(string)
-    keycloak = list(string)
-    openldap = list(string)
-    database = list(string)
-    redis = list(string)
+    metrics       = list(string)
+    keycloak      = list(string)
+    openldap      = list(string)
+    database      = list(string)
+    redis         = list(string)
   })
 }
 
@@ -138,6 +138,26 @@ variable "db_parameters" {
   type = list(map(string))
 }
 
+variable "db_enhanced_monitoring_interval" {
+  type    = number
+  default = 0
+}
+
+variable "db_monitoring_role_arn" {
+  type    = string
+  default = ""
+}
+
+variable "db_enable_postgres_logs_export" {
+  type    = bool
+  default = false
+}
+
+variable "ec2_detailed_monitoring" {
+  type    = bool
+  default = false
+}
+
 variable "ssh_public_key" {
 }
 
@@ -241,7 +261,7 @@ variable "metrics_instance_type" {
 }
 
 variable "create_efs" {
-  type        = bool
+  type = bool
 }
 
 # OpenLDAP variables

@@ -15,6 +15,8 @@ limits:
     max_query_lookback: 30d
 self_profiling:
     disable_push: true
+pyroscopedb:
+    data_path: /var/lib/pyroscope/data
 `, string(data))
 }
 

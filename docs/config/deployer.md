@@ -351,6 +351,24 @@ The password to connect to the database.
 
 If set to true enables performance insights for the created DB instances.
 
+### EnhancedMonitoringInterval
+
+*int*
+
+The interval, in seconds, at which RDS Enhanced Monitoring collects OS metrics of the DB instances. Valid values are 0 (disabled), 1, 5, 10, 15, 30 and 60. Defaults to 5. RDS sends them through the IAM role `mattermost-loadtest-rds-monitoring`, which `ltctl deployment create` creates once per AWS account and shares between deployments; without the IAM permissions to read or create it, Enhanced Monitoring is disabled with a warning. When it is disabled, `ltctl results export` skips these metrics and logs why, instead of failing. These metrics are kept by `ltctl results export`; see [Exporting results](../results_export.md).
+
+### ExportPostgresLogsToCloudWatch
+
+*bool*
+
+If true (the default), the PostgreSQL logs of the DB cluster are published to the CloudWatch Logs group `/aws/rds/cluster/<cluster>/postgresql`, so they outlive the cluster. `ltctl deployment create` creates the group and sets its retention; it is not deleted on destroy. If the group cannot be created (missing `logs:CreateLogGroup` or `logs:PutRetentionPolicy`), the logs are not published and a warning is logged. Only applies to `aurora-postgresql` clusters created by the deployment (not to a `ClusterIdentifier`).
+
+### CloudWatchLogsRetentionDays
+
+*int*
+
+Retention, in days, of the PostgreSQL logs group. Must be a value accepted by CloudWatch Logs (1, 3, 5, 7, 14, 30, 60, 90, ...). Defaults to 30.
+
 ### ClusterIdentifier
 
 *string*
@@ -691,6 +709,44 @@ Enable continuous profiling of all the agent instances.
 *int*
 
 Set the pprof block profile rate. This value applies to both agent and Mattermost server processes.
+
+## EnableEC2DetailedMonitoring
+
+*bool*
+
+If true (the default), EC2 detailed monitoring is enabled on all instances, so CloudWatch keeps their metrics at 1-minute resolution. It has a small AWS cost per instance.
+
+## ExportSettings
+
+Settings of `ltctl results export` and of the export that runs before a deployment is destroyed. See [Exporting results](../results_export.md).
+
+### OutputDir
+
+*string*
+
+A local directory where exports are written. Optional.
+
+### S3Bucket
+
+*string*
+
+An existing S3 bucket where exports are uploaded. Optional. It cannot be the bucket created by the deployment (it is emptied on destroy) nor the bucket used as Mattermost's file store.
+
+### S3Prefix
+
+*string*
+
+The key prefix of exports in `S3Bucket`. Defaults to `loadtest-exports`.
+
+### ExportOnDestroy
+
+*string*
+
+Whether `ltctl deployment destroy` and `ltctl comparison destroy` export the results first, when `OutputDir` or `S3Bucket` is set and a load test ran since the last export. Pass `--skip-export` to the destroy command to bypass it.
+
+- `best-effort` (default): export, log any failure, and destroy anyway.
+- `required`: abort the destroy if a critical part of the export fails.
+- `off`: never export on destroy.
 
 ## CustomTags
 

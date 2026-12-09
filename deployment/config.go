@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -158,6 +159,35 @@ type Config struct {
 	// CustomTags is an optional list of key-value pairs, which will be used as default
 	// tags for all resources deployed
 	CustomTags TerraformMap
+	// EnableEC2DetailedMonitoring enables CloudWatch detailed monitoring (1-minute
+	// resolution) for all the EC2 instances in the deployment.
+	EnableEC2DetailedMonitoring bool `default:"true"`
+	// ExportSettings configures where `ltctl results export` stores the
+	// exported load-test data and whether destroying a deployment exports it first.
+	ExportSettings ExportSettings
+}
+
+// ExportSettings configures the destinations of the results export.
+type ExportSettings struct {
+	// OutputDir is a local directory where exports are written. Optional.
+	OutputDir string `default:""`
+	// S3Bucket is the name of an existing S3 bucket where exports are uploaded. Optional.
+	// It must not be the bucket created by the deployment itself, since that
+	// bucket is emptied on destroy.
+	S3Bucket string `default:""`
+	// S3Prefix is the key prefix used for exports in S3Bucket.
+	S3Prefix string `default:"loadtest-exports"`
+	// ExportOnDestroy controls whether destroying a deployment exports its data first.
+	// It only has an effect when OutputDir or S3Bucket is set.
+	//   - required: abort the destroy if a critical part of the export fails.
+	//   - best-effort: export, log any failure, and destroy anyway.
+	//   - off: never export on destroy.
+	ExportOnDestroy string `default:"best-effort" validate:"oneof:{required,best-effort,off}"`
+}
+
+// HasDestination returns true if at least one export destination is configured.
+func (s ExportSettings) HasDestination() bool {
+	return s.OutputDir != "" || s.S3Bucket != ""
 }
 
 // TerraformMap is a map of string -> string that serializes to the format expected by
@@ -272,6 +302,29 @@ type TerraformDBSettings struct {
 	// If ClusterIdentifier is not empty, DBName should be set to the name of the database in such cluster.
 	// If ClusterIdentifier is empty, the database created will use DBName as its name.
 	DBName string `default:""`
+	// EnhancedMonitoringInterval is the interval, in seconds, at which RDS Enhanced
+	// Monitoring collects OS metrics from the DB instances. Valid values are
+	// 0, 1, 5, 10, 15, 30 and 60. 0 disables Enhanced Monitoring.
+	EnhancedMonitoringInterval int `default:"5"`
+	// ExportPostgresLogsToCloudWatch publishes the PostgreSQL logs of the DB cluster
+	// to CloudWatch Logs, so that they outlive the cluster. It has no effect when
+	// ClusterIdentifier is set or the engine is not aurora-postgresql.
+	ExportPostgresLogsToCloudWatch bool `default:"true"`
+	// CloudWatchLogsRetentionDays is the retention, in days, set on the CloudWatch
+	// Logs group that receives the PostgreSQL logs.
+	CloudWatchLogsRetentionDays int `default:"30"`
+}
+
+var validEnhancedMonitoringIntervals = []int{0, 1, 5, 10, 15, 30, 60}
+
+// validCloudWatchLogsRetentionDays are the values accepted by the CloudWatch Logs
+// PutRetentionPolicy API.
+var validCloudWatchLogsRetentionDays = []int{1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653}
+
+// PostgresLogsExportEnabled returns true if the deployment is configured to
+// publish the PostgreSQL logs of a Terraform-managed DB cluster to CloudWatch Logs.
+func (s TerraformDBSettings) PostgresLogsExportEnabled() bool {
+	return s.ExportPostgresLogsToCloudWatch && s.ClusterIdentifier == "" && s.InstanceEngine == "aurora-postgresql"
 }
 
 // ExternalDBSettings contains the necessary data
@@ -468,6 +521,22 @@ func (c *Config) IsValid() error {
 
 	if err := c.validateDBName(); err != nil {
 		return err
+	}
+
+	if err := c.validateMonitoringConfig(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (c *Config) validateMonitoringConfig() error {
+	if !slices.Contains(validEnhancedMonitoringIntervals, c.TerraformDBSettings.EnhancedMonitoringInterval) {
+		return fmt.Errorf("TerraformDBSettings.EnhancedMonitoringInterval must be one of %v, got %d", validEnhancedMonitoringIntervals, c.TerraformDBSettings.EnhancedMonitoringInterval)
+	}
+
+	if c.TerraformDBSettings.PostgresLogsExportEnabled() && !slices.Contains(validCloudWatchLogsRetentionDays, c.TerraformDBSettings.CloudWatchLogsRetentionDays) {
+		return fmt.Errorf("TerraformDBSettings.CloudWatchLogsRetentionDays must be one of %v, got %d", validCloudWatchLogsRetentionDays, c.TerraformDBSettings.CloudWatchLogsRetentionDays)
 	}
 
 	return nil

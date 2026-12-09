@@ -1,5 +1,7 @@
 // OpenLDAP Server
 resource "aws_instance" "openldap" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-openldap"
   }

@@ -4,7 +4,7 @@
 source common.sh
 
 function install_deps() {
-    sudo dnf -y install wget fontconfig
+    sudo dnf -y install wget fontconfig zstd
 }
 
 function install_grafana {
@@ -29,9 +29,9 @@ function install_prometheus() {
     if ! id "prometheus"; then
         sudo adduser --no-create-home --shell /bin/false prometheus;
     fi;
-    sudo mkdir -p /etc/prometheus /var/lib/prometheus && \
+    sudo mkdir -p /etc/prometheus /var/lib/prometheus/metrics2 && \
     sudo chown prometheus:prometheus /etc/prometheus && \
-    sudo chown prometheus:prometheus /var/lib/prometheus && \
+    sudo chown -R prometheus:prometheus /var/lib/prometheus && \
     wget ${wget_common_args} "https://github.com/prometheus/prometheus/releases/download/v${prometheus_version}/prometheus-${prometheus_version}.linux-${arch}.tar.gz" && \
     tar -xzf "prometheus-${prometheus_version}.linux-${arch}.tar.gz" && \
     sudo cp "prometheus-${prometheus_version}.linux-${arch}/prometheus" /usr/local/bin/ && \
@@ -52,7 +52,7 @@ Group=prometheus
 Type=simple
 ExecStart=/usr/local/bin/prometheus \
 --config.file /etc/prometheus/prometheus.yml \
---storage.local.path /var/lib/prometheus/ \
+--storage.tsdb.path /var/lib/prometheus/metrics2/ \
 --web.console.templates=/etc/prometheus/consoles \
 --web.console.libraries=/etc/prometheus/console_libraries
 [Install]
@@ -108,6 +108,8 @@ function install_loki() {
     echo "Installing Loki"
     wget "https://github.com/grafana/loki/releases/download/v${loki_version}/loki-${loki_version}.${system_arch}.rpm" && \
     sudo rpm -i "loki-${loki_version}.${system_arch}.rpm" && \
+    sudo mkdir -p /var/lib/loki && \
+    sudo chown -R loki:loki /var/lib/loki && \
     sudo systemctl start loki
 }
 

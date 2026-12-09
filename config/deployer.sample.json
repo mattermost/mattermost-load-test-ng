@@ -24,6 +24,7 @@
   "AppAttachIAMProfile": "",
   "EnableMetricsInstance": true,
   "MetricsInstanceType": "t3.xlarge",
+  "EnableEC2DetailedMonitoring": true,
   "AgentInstanceCount": 2,
   "AgentInstanceType": "c7i.xlarge",
   "BrowserAgentInstanceCount": 2,
@@ -80,6 +81,9 @@
     "UserName": "mmuser",
     "Password": "mostest80098bigpass_",
     "EnablePerformanceInsights": true,
+    "EnhancedMonitoringInterval": 5,
+    "ExportPostgresLogsToCloudWatch": true,
+    "CloudWatchLogsRetentionDays": 30,
     "DBParameters": [],
     "ClusterIdentifier": ""
   },
@@ -175,6 +179,12 @@
     "Job": 50,
     "ElasticSearch": 100,
     "OpenLDAP": 20
+  },
+  "ExportSettings": {
+    "OutputDir": "",
+    "S3Bucket": "",
+    "S3Prefix": "loadtest-exports",
+    "ExportOnDestroy": "best-effort"
   },
   "PyroscopeSettings": {
     "EnableAppProfiling": true,

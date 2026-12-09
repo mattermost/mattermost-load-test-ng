@@ -47,6 +47,8 @@ resource "aws_key_pair" "key" {
 }
 
 resource "aws_instance" "app_server" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-app-${count.index}"
   }
@@ -84,7 +86,7 @@ data "aws_vpc" "selected" {
 
 data "aws_subnets" "lt_selected" {
   filter {
-    name = "vpc-id"
+    name   = "vpc-id"
     values = [data.aws_vpc.selected.id]
   }
 
@@ -97,14 +99,14 @@ resource "aws_efs_file_system" "efs_shared" {
   count = var.create_efs ? 1 : 0
 
   tags = {
-   Name = "${var.cluster_name}-shared-fs"
+    Name = "${var.cluster_name}-shared-fs"
   }
 }
 
 resource "aws_efs_mount_target" "efs_mount" {
-  for_each = (var.create_efs ? toset(data.aws_subnets.lt_selected.ids) : toset([]))
-  file_system_id = aws_efs_file_system.efs_shared.0.id
-  subnet_id      = each.value
+  for_each        = (var.create_efs ? toset(data.aws_subnets.lt_selected.ids) : toset([]))
+  file_system_id  = aws_efs_file_system.efs_shared.0.id
+  subnet_id       = each.value
   security_groups = [aws_security_group.efs[0].id]
 }
 
@@ -113,7 +115,7 @@ resource "aws_efs_access_point" "shared_dir" {
 
   file_system_id = aws_efs_file_system.efs_shared.0.id
   tags = {
-   Name = "${var.cluster_name}-shared-dir"
+    Name = "${var.cluster_name}-shared-dir"
   }
 
   root_directory {
@@ -177,6 +179,8 @@ resource "aws_iam_role_policy" "metrics_policy" {
 }
 
 resource "aws_instance" "metrics_server" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-metrics"
   }
@@ -208,6 +212,8 @@ resource "aws_instance" "metrics_server" {
 }
 
 resource "aws_instance" "proxy_server" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-proxy-${count.index}"
   }
@@ -345,8 +351,14 @@ resource "aws_rds_cluster" "db_cluster" {
   engine_version         = var.db_engine_version[var.db_instance_engine]
   db_subnet_group_name   = var.app_instance_count > 0 && var.db_instance_count > 0 && length(var.cluster_subnet_ids.database) > 1 ? aws_db_subnet_group.db[0].name : ""
   vpc_security_group_ids = [aws_security_group.db[0].id]
+
+  # The log group is intentionally not managed by Terraform: ltctl creates it
+  # (with a retention policy) before applying, so that the logs outlive the cluster.
+  enabled_cloudwatch_logs_exports = var.db_enable_postgres_logs_export && var.db_instance_engine == "aurora-postgresql" ? ["postgresql"] : []
 }
 
+# Enhanced Monitoring uses an IAM role shared by all deployments and managed by
+# ltctl (db_monitoring_role_arn); without it, Enhanced Monitoring is off.
 resource "aws_rds_cluster_instance" "cluster_instances" {
   tags = {
     Name = "${var.cluster_name}-db-${count.index}"
@@ -360,6 +372,8 @@ resource "aws_rds_cluster_instance" "cluster_instances" {
   apply_immediately            = true
   auto_minor_version_upgrade   = false
   performance_insights_enabled = var.db_enable_performance_insights
+  monitoring_interval          = var.db_monitoring_role_arn != "" ? var.db_enhanced_monitoring_interval : 0
+  monitoring_role_arn          = var.db_monitoring_role_arn != "" ? var.db_monitoring_role_arn : null
   db_parameter_group_name      = length(var.db_parameters) > 0 ? aws_db_parameter_group.db_params_group.name : ""
   availability_zone            = var.aws_az
   db_subnet_group_name         = var.app_instance_count > 0 && var.db_instance_count > 0 && length(var.cluster_subnet_ids.database) > 1 ? aws_db_subnet_group.db[0].name : ""
@@ -383,6 +397,8 @@ resource "aws_db_parameter_group" "db_params_group" {
 }
 
 resource "aws_instance" "loadtest_agent" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-agent-${count.index}"
   }
@@ -412,6 +428,8 @@ resource "aws_instance" "loadtest_agent" {
 }
 
 resource "aws_instance" "loadtest_browser_agent" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-browser-agent-${count.index}"
   }
@@ -833,6 +851,8 @@ resource "aws_vpc_security_group_egress_rule" "proxy_egress" {
 }
 
 resource "aws_instance" "job_server" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-job-server-${count.index}"
   }
@@ -875,6 +895,8 @@ resource "null_resource" "s3_dump" {
 
 // Keycloak
 resource "aws_instance" "keycloak" {
+  monitoring = var.ec2_detailed_monitoring
+
   tags = {
     Name = "${var.cluster_name}-keycloak"
   }
@@ -965,7 +987,7 @@ resource "aws_security_group" "efs" {
     from_port   = 2049
     to_port     = 2049
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]  # Or use a more restricted CIDR range for your VPC
+    cidr_blocks = ["0.0.0.0/0"] # Or use a more restricted CIDR range for your VPC
   }
 
   egress {

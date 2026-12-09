@@ -9,6 +9,7 @@ The documentation here is comprehensive, so it may be hard for someone new to kn
     - [How to run a load-test locally](local_loadtest.md): a specific guide to start running load-tests locally in your computer, no AWS needed. Running some local tests will teach you how everything fits together.
     - [How to run a load-test in Terraform](terraform_loadtest.md): a more advanced guide to deploy a cluster to AWS to run a more powerful load-test. This is the recommended way to run production-ready tests.
     - [Generate and compare reports](compare.md): once the test is executed, here's how you can generate a report you can use for analyzing the results, as well as for comparing it against a second test to generate a diff view and some useful graphs.
+    - [Export and view results](results_export.md): keep the metrics, logs, profiles, AWS metrics and a summary of the Mattermost data of a deployment after destroying it, and browse them in a local Grafana.
     - [FAQ](faq.md): whenever you find yourself wondering something about the tool, check here first in case other people have already asked.
 - If you are more interested in learning how the tool is architected, or how to improve it, then you should start here:
     - [Architecture](loadtest_system.md): a birds-eye view of what the different components are and how they connect to each other.
