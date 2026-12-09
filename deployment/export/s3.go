@@ -222,29 +222,6 @@ func uploadFile(ctx context.Context, client s3API, bucket, key, filePath string)
 	return uploadStream(ctx, client, bucket, key, f)
 }
 
-// listObjects returns all keys under prefix.
-func listObjects(ctx context.Context, client s3API, bucket, prefix string) ([]string, error) {
-	var keys []string
-	var token *string
-	for {
-		out, err := client.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
-			Bucket:            aws.String(bucket),
-			Prefix:            aws.String(prefix),
-			ContinuationToken: token,
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, obj := range out.Contents {
-			keys = append(keys, aws.ToString(obj.Key))
-		}
-		if !aws.ToBool(out.IsTruncated) {
-			return keys, nil
-		}
-		token = out.NextContinuationToken
-	}
-}
-
 // downloadObject writes bucket/key to dst, creating parent directories.
 func downloadObject(ctx context.Context, client s3API, bucket, key, dst string) error {
 	out, err := client.GetObject(ctx, &s3.GetObjectInput{

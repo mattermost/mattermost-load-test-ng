@@ -64,17 +64,6 @@ func (s *store) roots() map[string]string {
 	return roots
 }
 
-func (s *store) destinations() []string {
-	var dests []string
-	if s.localRoot != "" {
-		dests = append(dests, DestLocal)
-	}
-	if s.s3Root != nil {
-		dests = append(dests, DestS3)
-	}
-	return dests
-}
-
 func validateObjectName(name string) error {
 	if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") || strings.Contains(name, "\\") {
 		return fmt.Errorf("invalid object name %q", name)
