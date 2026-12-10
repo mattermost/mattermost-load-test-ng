@@ -90,7 +90,7 @@ This defines how the deployer connects to the servers and the connection IPs exp
 
 The number of Mattermost application instances.
 This value can be set to zero to enable a load-test agents only deployment.
-When this value is greater than one, an S3 bucket is automatically created in the deployment and the server is configured to use it as a file store.
+When this value is greater than one, an S3 bucket is automatically created in the deployment and the server is configured to use it as a file store. The application servers access the bucket through an EC2 instance role created by the deployment, so no IAM user or access key is created (see [`AppAttachIAMProfile`](#appattachiamprofile) for the exception).
 
 ## AppInstanceType
 
@@ -103,6 +103,42 @@ The type of the EC2 instance of the application server. See type [here](https://
 *string*
 
 The IAM profile to attach to the application server. This is useful if you need to give the application server access to other existing AWS resources.
+
+An instance can only have one profile. When this value is empty and an S3 bucket is created for the file store (see [`AppInstanceCount`](#appinstancecount)), the deployment attaches its own instance role to the application servers so that they can access the bucket.
+
+When this value is set, that role cannot be attached, and the deployment does not create any IAM user or access key either. The server is configured with the bucket name and region only, so **the profile you provide must grant access to the bucket**, or file operations will fail. The bucket is named `${ClusterName}.s3bucket`, so the profile's role needs a policy like this one:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": "arn:aws:s3:::<ClusterName>.s3bucket"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts",
+        "s3:DeleteObject",
+        "s3:GetObject",
+        "s3:GetObjectAcl",
+        "s3:PutObject",
+        "s3:PutObjectAcl"
+      ],
+      "Resource": "arn:aws:s3:::<ClusterName>.s3bucket/*"
+    }
+  ]
+}
+```
+
+Use a fixed `ClusterName` so that the policy can be written beforehand, or grant access to a wildcard such as `arn:aws:s3:::<prefix>*`. This does not apply when [`ExternalBucketSettings`](#externalbucketsettings) is used.
 
 ## AgentInstanceCount
 

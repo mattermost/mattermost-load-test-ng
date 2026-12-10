@@ -58,9 +58,6 @@ type output struct {
 	S3Bucket struct {
 		Value []S3Bucket `json:"value"`
 	} `json:"s3Bucket"`
-	S3Key struct {
-		Value []IAMAccess `json:"value"`
-	} `json:"s3Key"`
 	DBSecurityGroup struct {
 		Value []SecurityGroup `json:"value"`
 	} `json:"dbSecurityGroup"`
@@ -88,7 +85,6 @@ type Output struct {
 	ElasticSearchRoleARN    string              `json:"elasticRoleARN"`
 	JobServers              []Instance          `json:"jobServers"`
 	S3Bucket                S3Bucket            `json:"s3Bucket"`
-	S3Key                   IAMAccess           `json:"s3Key"`
 	DBSecurityGroup         []SecurityGroup     `json:"dbSecurityGroup"`
 	KeycloakServer          Instance            `json:"keycloakServer"`
 	KeycloakDatabaseCluster DBCluster           `json:"keycloakDatabaseCluster"`
@@ -181,12 +177,6 @@ type DBCluster struct {
 	ClusterIdentifier string       `json:"cluster_identifier"`
 }
 
-// IAMAccess is a set of credentials that allow API requests to be made as an IAM user.
-type IAMAccess struct {
-	Id     string `json:"id"`
-	Secret string `json:"secret"`
-}
-
 // SecurityGroup is an AWS security group resource.
 type SecurityGroup struct {
 	Id   string `json:"id"`
@@ -272,9 +262,6 @@ func (t *Terraform) loadOutput() error {
 	}
 	if len(o.S3Bucket.Value) > 0 {
 		outputv2.S3Bucket = o.S3Bucket.Value[0]
-	}
-	if len(o.S3Key.Value) > 0 {
-		outputv2.S3Key = o.S3Key.Value[0]
 	}
 	if len(o.KeycloakServer.Value) > 0 {
 		outputv2.KeycloakServer = o.KeycloakServer.Value[0]
@@ -373,11 +360,6 @@ func (o *Output) HasMetrics() bool {
 // HasS3Bucket returns whether a deployment includes the S3 Bucket.
 func (o *Output) HasS3Bucket() bool {
 	return o.S3Bucket.Region != ""
-}
-
-// HasS3Key returns whether a deployment includes the S3 Key.
-func (o *Output) HasS3Key() bool {
-	return o.S3Key.Secret != ""
 }
 
 // HasJobServer returns whether a deployment has a dedicated job server.
