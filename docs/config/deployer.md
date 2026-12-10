@@ -90,7 +90,7 @@ This defines how the deployer connects to the servers and the connection IPs exp
 
 The number of Mattermost application instances.
 This value can be set to zero to enable a load-test agents only deployment.
-When this value is greater than one, an S3 bucket is automatically created in the deployment and the server is configured to use it as a file store.
+When this value is greater than one, an S3 bucket is automatically created in the deployment and the server is configured to use it as a file store. The application servers access the bucket through an EC2 instance role created by the deployment, so no IAM user or access key is created (see [`AppAttachIAMProfile`](#appattachiamprofile) for the exception).
 
 ## AppInstanceType
 
@@ -103,6 +103,8 @@ The type of the EC2 instance of the application server. See type [here](https://
 *string*
 
 The IAM profile to attach to the application server. This is useful if you need to give the application server access to other existing AWS resources.
+
+An instance can only have one profile. When this value is empty and an S3 bucket is created for the file store (see [`AppInstanceCount`](#appinstancecount)), the deployment attaches its own instance role to the application servers so that they can access the bucket. When this value is set, that role cannot be attached, so the deployment creates an IAM user with an access key scoped to the bucket and configures the server with it instead. Creating that IAM user requires IAM user permissions in your AWS account.
 
 ## AgentInstanceCount
 
