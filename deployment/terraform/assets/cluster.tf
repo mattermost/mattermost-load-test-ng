@@ -26,6 +26,14 @@ data "aws_caller_identity" "current" {}
 
 locals {
   create_s3_bucket = var.app_instance_count > 1 && var.s3_external_bucket_name == "" && !var.create_efs ? 1 : 0
+
+  # By default, the app nodes access the S3 bucket through an EC2 instance role,
+  # so that no long-lived IAM user or access key needs to be created. An instance
+  # accepts a single profile, so if the user attaches their own profile to the app
+  # nodes (var.app_attach_iam_profile), the legacy IAM user and access key are
+  # created instead and are passed to the server through its configuration.
+  s3_use_instance_role = local.create_s3_bucket == 1 && var.app_attach_iam_profile == "" ? 1 : 0
+  s3_use_iam_user      = local.create_s3_bucket == 1 && var.app_attach_iam_profile != "" ? 1 : 0
 }
 
 data "http" "my_public_ip" {
@@ -56,7 +64,7 @@ resource "aws_instance" "app_server" {
   key_name             = aws_key_pair.key.id
   count                = var.app_instance_count
   availability_zone    = var.aws_az
-  iam_instance_profile = var.app_attach_iam_profile
+  iam_instance_profile = local.s3_use_instance_role == 1 ? aws_iam_instance_profile.s3_app_profile[0].name : var.app_attach_iam_profile
   subnet_id            = (length(var.cluster_subnet_ids.app) > 0) ? element(tolist(var.cluster_subnet_ids.app), count.index) : null
 
   vpc_security_group_ids = [
@@ -237,16 +245,6 @@ resource "aws_instance" "proxy_server" {
   })
 }
 
-resource "aws_iam_user" "s3user" {
-  name  = "${var.cluster_name}-s3user"
-  count = local.create_s3_bucket
-}
-
-resource "aws_iam_access_key" "s3key" {
-  user  = aws_iam_user.s3user[0].name
-  count = local.create_s3_bucket
-}
-
 resource "aws_s3_bucket" "s3bucket" {
   bucket = "${var.cluster_name}.s3bucket"
   count  = local.create_s3_bucket
@@ -257,41 +255,75 @@ resource "aws_s3_bucket" "s3bucket" {
   force_destroy = true
 }
 
-resource "aws_iam_user_policy" "s3userpolicy" {
-  name  = "${var.cluster_name}-s3userpolicy"
-  user  = aws_iam_user.s3user[0].name
+# Permissions the Mattermost servers need on the bucket. They are shared by the
+# instance role (default) and by the legacy IAM user.
+data "aws_iam_policy_document" "s3_access" {
   count = local.create_s3_bucket
 
-  policy = <<EOF
-{
-  "Version": "2012-10-17",
-  "Statement": [
-      {
-          "Effect": "Allow",
-          "Action": [
-              "s3:ListBucket",
-              "s3:ListBucketMultiPartUploads",
-              "s3:DeleteBucket",
-              "s3:GetBucketLocation"
-          ],
-          "Resource": "arn:aws:s3:::${aws_s3_bucket.s3bucket[0].id}"
-      },
-      {
-          "Action": [
-              "s3:AbortMultipartUpload",
-              "s3:ListMultipartUploadParts",
-              "s3:DeleteObject",
-              "s3:GetObject",
-              "s3:GetObjectAcl",
-              "s3:PutObject",
-              "s3:PutObjectAcl"
-          ],
-          "Effect": "Allow",
-          "Resource": "arn:aws:s3:::${aws_s3_bucket.s3bucket[0].id}/*"
-      }
-  ]
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:ListBucket",
+      "s3:ListBucketMultiPartUploads",
+      "s3:DeleteBucket",
+      "s3:GetBucketLocation",
+    ]
+    resources = [aws_s3_bucket.s3bucket[0].arn]
+  }
+
+  statement {
+    effect = "Allow"
+    actions = [
+      "s3:AbortMultipartUpload",
+      "s3:ListMultipartUploadParts",
+      "s3:DeleteObject",
+      "s3:GetObject",
+      "s3:GetObjectAcl",
+      "s3:PutObject",
+      "s3:PutObjectAcl",
+    ]
+    resources = ["${aws_s3_bucket.s3bucket[0].arn}/*"]
+  }
 }
-EOF
+
+# Default: EC2 instance role attached to the app nodes. The server picks up its
+# credentials from the instance metadata service when no access key is configured.
+resource "aws_iam_role" "s3_app_role" {
+  count              = local.s3_use_instance_role
+  name               = "${var.cluster_name}-s3-app-role"
+  assume_role_policy = data.aws_iam_policy_document.metrics_assume_role.json
+}
+
+resource "aws_iam_instance_profile" "s3_app_profile" {
+  count = local.s3_use_instance_role
+  name  = "${var.cluster_name}-s3_app_profile"
+  role  = aws_iam_role.s3_app_role[0].name
+}
+
+resource "aws_iam_role_policy" "s3_app_policy" {
+  count  = local.s3_use_instance_role
+  name   = "${var.cluster_name}-s3-app-policy"
+  role   = aws_iam_role.s3_app_role[0].name
+  policy = data.aws_iam_policy_document.s3_access[0].json
+}
+
+# Legacy: IAM user and access key, only used when the user attaches their own
+# IAM profile to the app nodes.
+resource "aws_iam_user" "s3user" {
+  name  = "${var.cluster_name}-s3user"
+  count = local.s3_use_iam_user
+}
+
+resource "aws_iam_access_key" "s3key" {
+  user  = aws_iam_user.s3user[0].name
+  count = local.s3_use_iam_user
+}
+
+resource "aws_iam_user_policy" "s3userpolicy" {
+  name   = "${var.cluster_name}-s3userpolicy"
+  user   = aws_iam_user.s3user[0].name
+  count  = local.s3_use_iam_user
+  policy = data.aws_iam_policy_document.s3_access[0].json
 }
 
 resource "aws_elasticache_subnet_group" "redis" {

@@ -1113,10 +1113,15 @@ func (t *Terraform) updateAppConfig(siteURL string, sshc *ssh.Client, jobServerE
 	if t.output.HasEFS() {
 		cfg.FileSettings.DriverName = model.NewPointer("local")
 		cfg.FileSettings.Directory = model.NewPointer(efsDirectory)
-	} else if t.output.HasProxy() && t.output.HasS3Key() && t.output.HasS3Bucket() {
+	} else if t.output.HasProxy() && t.output.HasS3Bucket() {
 		cfg.FileSettings.DriverName = model.NewPointer("amazons3")
-		cfg.FileSettings.AmazonS3AccessKeyId = model.NewPointer(t.output.S3Key.Id)
-		cfg.FileSettings.AmazonS3SecretAccessKey = model.NewPointer(t.output.S3Key.Secret)
+		// When the deployment created an IAM user, its credentials are passed to
+		// the server. Otherwise, they are left empty and the server uses the
+		// credentials of the EC2 instance role attached to the app nodes.
+		if t.output.HasS3Key() {
+			cfg.FileSettings.AmazonS3AccessKeyId = model.NewPointer(t.output.S3Key.Id)
+			cfg.FileSettings.AmazonS3SecretAccessKey = model.NewPointer(t.output.S3Key.Secret)
+		}
 		cfg.FileSettings.AmazonS3Bucket = model.NewPointer(t.output.S3Bucket.Id)
 		cfg.FileSettings.AmazonS3Region = model.NewPointer(t.output.S3Bucket.Region)
 	} else if t.config.ExternalBucketSettings.AmazonS3Bucket != "" {
