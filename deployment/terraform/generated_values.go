@@ -1,6 +1,7 @@
 package terraform
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -87,17 +88,6 @@ func openValuesFile(id string, cfg deployment.Config) (*os.File, error) {
 	return file, nil
 }
 
-func openValuesFileForWrite(id string, cfg deployment.Config) (*os.File, error) {
-	path := getValuesPath(id, cfg)
-	// Truncate so that a shorter payload does not leave stale trailing bytes behind.
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-	if err != nil {
-		return nil, fmt.Errorf("unable to open file %q: %w", path, err)
-	}
-
-	return file, nil
-}
-
 func readGenValues(id string, cfg deployment.Config) (*GeneratedValues, error) {
 	file, err := openValuesFile(id, cfg)
 	if err != nil {
@@ -123,15 +113,21 @@ func readGenValues(id string, cfg deployment.Config) (*GeneratedValues, error) {
 }
 
 func persistGeneratedValues(id string, cfg deployment.Config, genValues *GeneratedValues) error {
-	file, err := openValuesFileForWrite(id, cfg)
-	if err != nil {
-		return fmt.Errorf("unable to open file: %w", err)
-	}
-	defer file.Close()
-
-	enc := json.NewEncoder(file)
-	if err := enc.Encode(genValues); err != nil {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(genValues); err != nil {
 		return fmt.Errorf("unable to encode generated values: %w", err)
+	}
+
+	// Write to a temporary file and rename it, so a crash or a concurrent
+	// reader never sees a truncated file.
+	path := getValuesPath(id, cfg)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0644); err != nil {
+		return fmt.Errorf("unable to write file %q: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("unable to replace file %q: %w", path, err)
 	}
 
 	return nil
@@ -150,10 +146,14 @@ func (t *Terraform) UpdateGeneratedValues(fn func(v *GeneratedValues)) error {
 		return fmt.Errorf("unable to read generated values: %w", err)
 	}
 
+	before, _ := json.Marshal(values)
 	fn(values)
-
-	if err := persistGeneratedValues(t.id, *t.config, values); err != nil {
-		return err
+	// Do not rewrite the file when nothing changed (e.g. polling the status
+	// of a run that already has its stop time).
+	if after, _ := json.Marshal(values); !bytes.Equal(before, after) {
+		if err := persistGeneratedValues(t.id, *t.config, values); err != nil {
+			return err
+		}
 	}
 
 	t.genValues = values
