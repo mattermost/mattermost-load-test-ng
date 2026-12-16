@@ -75,8 +75,15 @@ func (t *pgTable) addCSV(r io.Reader, extra map[string]string) error {
 		return err
 	}
 	// Columns in the file's order.
-	for _, c := range header {
-		t.addColumn(strings.ToLower(c))
+	// A CSV column named like an extra one (e.g. "source") keeps its data
+	// under a "csv_" prefix instead of overwriting the extra value.
+	cols := make([]string, len(header))
+	for i, c := range header {
+		cols[i] = strings.ToLower(c)
+		if _, clash := extra[cols[i]]; clash {
+			cols[i] = "csv_" + cols[i]
+		}
+		t.addColumn(cols[i])
 	}
 	for {
 		rec, err := cr.Read()
@@ -90,9 +97,9 @@ func (t *pgTable) addCSV(r io.Reader, extra map[string]string) error {
 		for k, v := range extra {
 			vals[k] = v
 		}
-		for i, c := range header {
+		for i, c := range cols {
 			if i < len(rec) {
-				vals[strings.ToLower(c)] = rec[i]
+				vals[c] = rec[i]
 			}
 		}
 		t.addRow(vals)
