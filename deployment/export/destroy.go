@@ -75,8 +75,19 @@ func BeforeDestroy(ctx context.Context, t *terraform.Terraform, deploymentID str
 	}
 
 	LogResult(res)
-	if len(res.CriticalFailed) > 0 && required {
+	if !required {
+		return nil
+	}
+	if len(res.CriticalFailed) > 0 {
 		return fmt.Errorf("critical parts of the export failed (%s), not destroying (use --skip-export to destroy anyway)", strings.Join(res.CriticalFailed, ", "))
+	}
+	if len(res.UploadFailed) > 0 {
+		return fmt.Errorf("%d objects failed to upload to S3, not destroying (rerun `ltctl results export --resume`, or use --skip-export to destroy anyway)", len(res.UploadFailed))
+	}
+	for name, reason := range res.Skipped {
+		if reason == noSSHAgentReason {
+			return fmt.Errorf("%s was not exported: %s, not destroying (fix the SSH agent, or use --skip-export to destroy anyway)", name, reason)
+		}
 	}
 	return nil
 }
