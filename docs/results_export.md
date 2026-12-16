@@ -51,7 +51,7 @@ ltctl results view s3://my-bucket/prefix/mycluster/20261207T101500Z
 ltctl results view --down <export>
 ```
 
-Grafana gets the first free port from 23000, reused on reruns (`--port` to override); the URL is printed. No other service publishes a port, so nothing clashes with local Grafana, Prometheus, Loki or Postgres. It shows the original dashboards plus "AWS (exported)" and "Mattermost summary". Re-running reloads only changed data.
+Grafana gets the first free port from 23000, reused on reruns (`--port` to override); the URL is printed. No other service publishes a port, so nothing clashes with local Grafana, Prometheus, Loki or Postgres. The containers' Docker network uses a `198.18.x.0/24` subnet (one per port) instead of Docker's default `172.x`, which VPNs and Tailscale subnet routes often claim and make Grafana unreachable. If the URL still doesn't load, `view` warns after 60s: check `ip route get 198.18.<port mod 254>.2`. It shows the original dashboards plus "AWS (exported)" and "Mattermost summary". Re-running reloads only changed data.
 
 ## Caveats
 

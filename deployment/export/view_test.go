@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -352,6 +354,21 @@ func TestParsePublishedPort(t *testing.T) {
 	require.Equal(t, 23001, parsePublishedPort("0.0.0.0:23001\n[::]:23001\n"))
 	require.Equal(t, 0, parsePublishedPort(":0\n"))
 	require.Equal(t, 0, parsePublishedPort(""))
+}
+
+func TestViewerSubnet(t *testing.T) {
+	require.Equal(t, "198.18.0.0/24", viewerSubnet(0))
+	require.NotEqual(t, viewerSubnet(DefaultViewerPort), viewerSubnet(DefaultViewerPort+1))
+	require.Equal(t, "198.18.1.2", viewerSubnetHost(255))
+}
+
+func TestWaitGrafana(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/health", r.URL.Path)
+	}))
+	require.NoError(t, waitGrafana(context.Background(), srv.URL, 5*time.Second))
+	srv.Close()
+	require.Error(t, waitGrafana(context.Background(), srv.URL, 2*time.Second))
 }
 
 func TestComposeEscape(t *testing.T) {
