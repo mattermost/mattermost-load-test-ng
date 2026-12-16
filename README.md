@@ -15,6 +15,10 @@ It's a complete rewrite of the [previous](https://github.com/mattermost/mattermo
 Documentation and implementation details can be found in the [docs](docs/) folder.
 Code specific documentation can be found on [GoDoc](https://godoc.org/github.com/mattermost/mattermost-load-test-ng).
 
+Already have a running Mattermost instance (e.g. on Kubernetes) and want to load-test
+it directly, without this repo's Terraform/AWS deployer? See
+[`docs/non_aws_loadtest.md`](docs/non_aws_loadtest.md).
+
 ## Help
 
 If you need any help you can join the [Developers: Performance](https://community.mattermost.com/core/channels/developers-performance) channel and ask developers any question related to this project.
