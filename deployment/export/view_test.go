@@ -353,3 +353,9 @@ func TestParsePublishedPort(t *testing.T) {
 	require.Equal(t, 0, parsePublishedPort(":0\n"))
 	require.Equal(t, 0, parsePublishedPort(""))
 }
+
+func TestExportParentPrefix(t *testing.T) {
+	require.Equal(t, "", exportParentPrefix("c0/id1", "c0", "id1"))
+	require.Equal(t, "p", exportParentPrefix("p/c0/id1", "c0", "id1"))
+	require.Equal(t, "a/b", exportParentPrefix("a/b/c0/id1/", "c0", "id1"))
+}

@@ -117,6 +117,18 @@ func ValidateDestinations(cfg *deployment.Config, out *terraform.Output, outputD
 	return nil
 }
 
+// exportParentPrefix returns the S3 prefix an export was written under: the
+// export's own prefix is <prefix>/<cluster>/<export id>.
+func exportParentPrefix(exportPrefix, cluster, exportID string) string {
+	parts := strings.Split(strings.Trim(exportPrefix, "/"), "/")
+	for _, last := range []string{exportID, cluster} {
+		if n := len(parts); n > 0 && parts[n-1] == last {
+			parts = parts[:n-1]
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // Run exports the data of a deployment.
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	t, err := terraform.New(opts.DeploymentID, opts.Config)
@@ -155,7 +167,7 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 				return nil, err
 			}
 			opts.S3Bucket = loc.Bucket
-			opts.S3Prefix = strings.TrimSuffix(strings.TrimSuffix(loc.Prefix, "/"+prev.ExportID), "/"+prev.ClusterName)
+			opts.S3Prefix = exportParentPrefix(loc.Prefix, prev.ClusterName, prev.ExportID)
 		}
 	}
 
