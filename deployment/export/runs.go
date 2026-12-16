@@ -77,6 +77,9 @@ func RunSummary(ctx context.Context, t *terraform.Terraform, opts Options) error
 	if err != nil {
 		return fmt.Errorf("failed to read the deployment's terraform output: %w", err)
 	}
+	if err := ValidateDestinations(cfg, output, opts.OutputDir, opts.S3Bucket); err != nil {
+		return err
+	}
 	if os.Getenv("SSH_AUTH_SOCK") == "" {
 		return errors.New("no SSH agent available (SSH_AUTH_SOCK)")
 	}
