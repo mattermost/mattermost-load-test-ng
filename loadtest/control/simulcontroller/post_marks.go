@@ -20,7 +20,7 @@ import (
 //
 // These values are NOT calibrated against production telemetry (see
 // docs/coverage-frequency.md). They are intentionally far below the other
-// actions: all five together add about 0.3% of the weight of the action list.
+// actions: all five together add about 0.4% of the weight of the action list.
 const (
 	freqViewPinnedPosts = 0.02
 	freqViewSavedPosts  = 0.02
