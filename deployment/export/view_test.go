@@ -354,6 +354,11 @@ func TestParsePublishedPort(t *testing.T) {
 	require.Equal(t, 0, parsePublishedPort(""))
 }
 
+func TestComposeEscape(t *testing.T) {
+	require.Equal(t, `/home/a b/x`, composeEscape(`/home/a b/x`))
+	require.Equal(t, `/tmp/a\"b$$c\\d`, composeEscape(`/tmp/a"b$c\d`))
+}
+
 func TestExportParentPrefix(t *testing.T) {
 	require.Equal(t, "", exportParentPrefix("c0/id1", "c0", "id1"))
 	require.Equal(t, "p", exportParentPrefix("p/c0/id1", "c0", "id1"))

@@ -711,16 +711,16 @@ services:
       - --storage.tsdb.retention.time=100y
       - --web.listen-address=:9090
     volumes:
-      - {{.Work}}/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - {{.Work}}/data/prometheus:/prometheus
+      - "{{.Work}}/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+      - "{{.Work}}/data/prometheus:/prometheus"
 {{- if .Loki}}
   loki:
     image: grafana/loki:{{.Versions.loki}}
     user: "{{.User}}"
     command: ["-config.file=/etc/loki/config.yml"]
     volumes:
-      - {{.Work}}/config/loki.yml:/etc/loki/config.yml:ro
-      - {{.Work}}/data/loki:{{.LokiDir}}
+      - "{{.Work}}/config/loki.yml:/etc/loki/config.yml:ro"
+      - "{{.Work}}/data/loki:{{.LokiDir}}"
 {{- end}}
 {{- if .Pyroscope}}
   pyroscope:
@@ -729,8 +729,8 @@ services:
     working_dir: {{.PyroscopeDir}}
     command: ["-config.file=/etc/pyroscope/config.yml"]
     volumes:
-      - {{.Work}}/config/pyroscope.yml:/etc/pyroscope/config.yml:ro
-      - {{.Work}}/data/pyroscope:{{.PyroscopeDir}}
+      - "{{.Work}}/config/pyroscope.yml:/etc/pyroscope/config.yml:ro"
+      - "{{.Work}}/data/pyroscope:{{.PyroscopeDir}}"
 {{- end}}
   postgres:
     image: {{.PostgresImage}}
@@ -740,9 +740,9 @@ services:
       POSTGRES_DB: {{.PGDB}}
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
-      - {{.Work}}/data/postgres:/var/lib/postgresql/data
-      - {{.Work}}/postgres/init:/docker-entrypoint-initdb.d:ro
-      - {{.Work}}/postgres/csv:/csv:ro
+      - "{{.Work}}/data/postgres:/var/lib/postgresql/data"
+      - "{{.Work}}/postgres/init:/docker-entrypoint-initdb.d:ro"
+      - "{{.Work}}/postgres/csv:/csv:ro"
   grafana:
     image: grafana/grafana:{{.Versions.grafana}}
     user: "{{.User}}"
@@ -758,9 +758,9 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 1m
     volumes:
-      - {{.Work}}/data/grafana:/var/lib/grafana
-      - {{.Work}}/grafana/provisioning:/etc/grafana/provisioning:ro
-      - {{.Work}}/grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - "{{.Work}}/data/grafana:/var/lib/grafana"
+      - "{{.Work}}/grafana/provisioning:/etc/grafana/provisioning:ro"
+      - "{{.Work}}/grafana/dashboards:/var/lib/grafana-dashboards:ro"
     depends_on:
       - prometheus
       - postgres
@@ -772,6 +772,12 @@ services:
 {{- end}}
 `
 
+// composeEscape escapes s to be used inside a double-quoted string of the
+// compose file: backslashes (Windows paths), quotes and "$" (interpolation).
+func composeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", "$$").Replace(s)
+}
+
 func (v *viewer) writeCompose(services map[string]bool, port int) error {
 	tmpl := template.Must(template.New("compose").Parse(composeTemplate))
 	var buf bytes.Buffer
@@ -779,7 +785,7 @@ func (v *viewer) writeCompose(services map[string]bool, port int) error {
 		"Project":       v.project,
 		"Versions":      v.versions,
 		"User":          fmt.Sprintf("%d:%d", v.uid, v.gid),
-		"Work":          v.work,
+		"Work":          composeEscape(v.work),
 		"Loki":          services[CompLoki],
 		"LokiDir":       v.dataDir(CompLoki, "/var/lib/loki"),
 		"Pyroscope":     services[CompPyroscope],
