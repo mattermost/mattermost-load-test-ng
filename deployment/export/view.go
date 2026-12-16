@@ -86,7 +86,13 @@ func View(ctx context.Context, opts ViewOptions) (string, error) {
 	root := opts.Source
 	if strings.HasPrefix(root, "s3://") {
 		var err error
-		if root, err = downloadExport(ctx, opts); err != nil {
+		if opts.Down {
+			// Only the local copy is needed to stop the viewer.
+			root, err = cachedExportRoot(opts)
+		} else {
+			root, err = downloadExport(ctx, opts)
+		}
+		if err != nil {
 			return "", err
 		}
 	}
@@ -789,6 +795,24 @@ func (v *viewer) writeCompose(services map[string]bool, port int) error {
 	return os.WriteFile(filepath.Join(v.work, "docker-compose.yml"), buf.Bytes(), 0o644)
 }
 
+// cachedExportRoot returns the local directory where an s3:// export is, or
+// will be, downloaded.
+func cachedExportRoot(opts ViewOptions) (string, error) {
+	loc, err := ParseS3URL(opts.Source)
+	if err != nil {
+		return "", err
+	}
+	cache := opts.CacheDir
+	if cache == "" {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return "", err
+		}
+		cache = filepath.Join(base, "ltctl", "results")
+	}
+	return filepath.Join(cache, loc.Bucket, filepath.FromSlash(loc.Prefix)), nil
+}
+
 // downloadExport downloads an S3 export (and the per-run summaries next to it)
 // into the cache, skipping objects already there, and returns the local root.
 func downloadExport(ctx context.Context, opts ViewOptions) (string, error) {
@@ -804,15 +828,10 @@ func downloadExport(ctx context.Context, opts ViewOptions) (string, error) {
 	}
 	client := s3.NewFromConfig(awsCfg)
 
-	cache := opts.CacheDir
-	if cache == "" {
-		base, err := os.UserCacheDir()
-		if err != nil {
-			return "", err
-		}
-		cache = filepath.Join(base, "ltctl", "results")
+	root, err := cachedExportRoot(opts)
+	if err != nil {
+		return "", err
 	}
-	root := filepath.Join(cache, loc.Bucket, filepath.FromSlash(loc.Prefix))
 
 	data, err := readObject(ctx, client, loc.Bucket, loc.Key(ManifestName))
 	if err != nil {
