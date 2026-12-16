@@ -109,7 +109,7 @@ function install_loki() {
     wget "https://github.com/grafana/loki/releases/download/v${loki_version}/loki-${loki_version}.${system_arch}.rpm" && \
     sudo rpm -i "loki-${loki_version}.${system_arch}.rpm" && \
     sudo mkdir -p /var/lib/loki && \
-    sudo chown -R loki:loki /var/lib/loki && \
+    sudo chown -R loki: /var/lib/loki && \
     sudo systemctl start loki
 }
 

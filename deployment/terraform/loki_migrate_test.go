@@ -18,7 +18,7 @@ import (
 func runLokiMigrate(t *testing.T, newDir, oldDir string) string {
 	t.Helper()
 	cmd := fmt.Sprintf(lokiMigrateCmd, newDir, oldDir)
-	cmd = strings.NewReplacer("sudo ", "", "systemctl stop loki", "true", "chown -R loki:loki", "true").Replace(cmd)
+	cmd = strings.NewReplacer("sudo ", "", "systemctl stop loki", "true", "chown -R loki:", "true").Replace(cmd)
 	out, err := exec.Command("bash", "-c", cmd).CombinedOutput()
 	require.NoError(t, err, string(out))
 	return string(out)

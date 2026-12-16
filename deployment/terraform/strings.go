@@ -520,7 +520,7 @@ const lokiMigrateCmd = `sudo mkdir -p %[1]s && \
 if sudo test -d %[2]s && [ -n "$(sudo ls -A %[2]s 2>/dev/null)" ] && [ -z "$(sudo ls -A %[1]s 2>/dev/null)" ]; then \
   sudo systemctl stop loki && sudo cp -a %[2]s/. %[1]s/ && sudo rm -rf %[2]s && echo "moved the Loki data from %[2]s to %[1]s"; \
 fi && \
-sudo chown -R loki:loki %[1]s`
+sudo chown -R loki: %[1]s`
 
 // LokiConfig is the packaged loki-local-config.yaml of Loki 3.2.0 with the
 // storage paths moved from /tmp/loki to LokiDataDir, the ingester flushing its

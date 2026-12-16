@@ -42,7 +42,7 @@ do
       wget https://github.com/grafana/loki/releases/download/v3.2.0/loki_3.2.0_amd64.deb && \
       sudo dpkg -i loki_3.2.0_amd64.deb && \
       sudo mkdir -p /var/lib/loki && \
-      sudo chown -R loki:loki /var/lib/loki && \
+      sudo chown -R loki: /var/lib/loki && \
       sudo systemctl start loki
       exit 0
    n=$((n+1))
