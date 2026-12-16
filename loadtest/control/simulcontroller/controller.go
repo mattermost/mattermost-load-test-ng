@@ -341,6 +341,10 @@ func getActionList(c *SimulController) []userAction {
 		//     server, use control.UnreleasedVersion
 	}
 
+	if c.config != nil && c.config.EnablePostMarkActions {
+		actions = append(actions, c.postMarkActions()...)
+	}
+
 	// Include the actions from registered plugins
 	for _, plugin := range c.plugins {
 		for _, action := range plugin.Actions() {
