@@ -82,17 +82,18 @@ func (l S3Location) Join(elems ...string) S3Location {
 // uploadStream uploads everything read from r to bucket/key. Small payloads use
 // a single PutObject; larger ones a multipart upload that is aborted on error.
 func uploadStream(ctx context.Context, client s3API, bucket, key string, r io.Reader) error {
-	first := make([]byte, s3PartSize)
-	n, err := io.ReadFull(r, first)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	// ReadAll grows the buffer as needed, so small objects do not allocate a
+	// whole part.
+	first, err := io.ReadAll(io.LimitReader(r, int64(s3PartSize)))
+	if err != nil {
 		return err
 	}
-	if n < s3PartSize {
+	if len(first) < s3PartSize {
 		_, err := client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket:        aws.String(bucket),
 			Key:           aws.String(key),
-			Body:          bytes.NewReader(first[:n]),
-			ContentLength: aws.Int64(int64(n)),
+			Body:          bytes.NewReader(first),
+			ContentLength: aws.Int64(int64(len(first))),
 		})
 		return err
 	}
@@ -165,9 +166,8 @@ func uploadStream(ctx context.Context, client s3API, bucket, key string, r io.Re
 	go upload(partNum, first)
 
 	for !failed() {
-		buf := make([]byte, s3PartSize)
-		n, err := io.ReadFull(r, buf)
-		if n > 0 {
+		buf, err := io.ReadAll(io.LimitReader(r, int64(s3PartSize)))
+		if n := len(buf); n > 0 {
 			partNum++
 			if partNum > 10000 {
 				setErr(errors.New("object too large: exceeded 10000 parts"))
@@ -175,13 +175,13 @@ func uploadStream(ctx context.Context, client s3API, bucket, key string, r io.Re
 			}
 			sem <- struct{}{}
 			wg.Add(1)
-			go upload(partNum, buf[:n])
-		}
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			break
+			go upload(partNum, buf)
 		}
 		if err != nil {
 			setErr(err)
+			break
+		}
+		if len(buf) < s3PartSize {
 			break
 		}
 	}
