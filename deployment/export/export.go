@@ -117,6 +117,11 @@ func ValidateDestinations(cfg *deployment.Config, out *terraform.Output, outputD
 	return nil
 }
 
+const (
+	skippedByUser    = "skipped by the user"
+	noSSHAgentReason = "no SSH agent available (SSH_AUTH_SOCK)"
+)
+
 // exportParentPrefix returns the S3 prefix an export was written under: the
 // export's own prefix is <prefix>/<cluster>/<export id>.
 func exportParentPrefix(exportPrefix, cluster, exportID string) string {
@@ -241,7 +246,9 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 	if prev != nil {
 		st.adopt(prev.Objects)
 		for name, res := range prev.Components {
-			if res.Status == StatusOK || res.Status == StatusSkipped {
+			// Components skipped because of the environment (e.g. no SSH
+			// agent) are evaluated again; only the user's choice is kept.
+			if res.Status == StatusOK || (res.Status == StatusSkipped && res.Error == skippedByUser) {
 				results[name] = res
 			}
 		}
@@ -268,7 +275,7 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 	}
 	for _, comp := range skip {
 		if !done(comp) {
-			results[comp] = &ComponentResult{Status: StatusSkipped, Error: "skipped by the user", Finished: time.Now().UTC()}
+			results[comp] = &ComponentResult{Status: StatusSkipped, Error: skippedByUser, Finished: time.Now().UTC()}
 		}
 	}
 
