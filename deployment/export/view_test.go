@@ -359,3 +359,10 @@ func TestExportParentPrefix(t *testing.T) {
 	require.Equal(t, "p", exportParentPrefix("p/c0/id1", "c0", "id1"))
 	require.Equal(t, "a/b", exportParentPrefix("a/b/c0/id1/", "c0", "id1"))
 }
+
+func TestResultSkippedUnavailable(t *testing.T) {
+	require.False(t, (&Result{}).skippedUnavailable())
+	require.False(t, (&Result{Skipped: map[string]string{"aws-pi": "Performance Insights is disabled"}}).skippedUnavailable())
+	require.True(t, (&Result{Skipped: map[string]string{"loki": noSSHAgentReason}}).skippedUnavailable())
+	require.True(t, (&Result{Skipped: map[string]string{"loki": skippedByUser}}).skippedUnavailable())
+}

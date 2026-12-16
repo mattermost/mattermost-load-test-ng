@@ -122,6 +122,18 @@ const (
 	noSSHAgentReason = "no SSH agent available (SSH_AUTH_SOCK)"
 )
 
+// skippedUnavailable reports whether a component was skipped by the user or
+// for lack of an SSH agent: the export is then not a complete copy of the
+// deployment's data.
+func (r *Result) skippedUnavailable() bool {
+	for _, reason := range r.Skipped {
+		if reason == skippedByUser || reason == noSSHAgentReason {
+			return true
+		}
+	}
+	return false
+}
+
 // exportParentPrefix returns the S3 prefix an export was written under: the
 // export's own prefix is <prefix>/<cluster>/<export id>.
 func exportParentPrefix(exportPrefix, cluster, exportID string) string {
@@ -455,7 +467,7 @@ func RunWithTerraform(ctx context.Context, t *terraform.Terraform, opts Options)
 
 	// Recorded only when every destination holds a complete copy, so a later
 	// destroy exports again otherwise.
-	if len(result.CriticalFailed) == 0 && len(result.UploadFailed) == 0 {
+	if len(result.CriticalFailed) == 0 && len(result.UploadFailed) == 0 && !result.skippedUnavailable() {
 		var locations []string
 		for _, root := range result.Roots {
 			locations = append(locations, root)
@@ -480,11 +492,11 @@ func unavailableReason(env *Env, comp string) string {
 			return "the deployment has no metrics instance"
 		}
 		if env.SSHAgent == nil {
-			return "no SSH agent available (SSH_AUTH_SOCK)"
+			return noSSHAgentReason
 		}
 	case CompCollect:
 		if env.SSHAgent == nil {
-			return "no SSH agent available (SSH_AUTH_SOCK)"
+			return noSSHAgentReason
 		}
 	case CompAWSPI:
 		if len(env.Resources.DBInstances) == 0 {
@@ -509,7 +521,7 @@ func unavailableReason(env *Env, comp string) string {
 			return fmt.Sprintf("the Mattermost summary only supports PostgreSQL (engine: %s)", engine)
 		}
 		if env.SSHAgent == nil {
-			return "no SSH agent available (SSH_AUTH_SOCK)"
+			return noSSHAgentReason
 		}
 	}
 	return ""
