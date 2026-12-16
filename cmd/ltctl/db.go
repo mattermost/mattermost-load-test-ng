@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -111,18 +110,6 @@ func selectDBInstance(output *terraform.Output, args []string) (terraform.DBInst
 	return terraform.DBInstance{}, fmt.Errorf("invalid target %q: use \"writer\" or \"reader-N\"", target)
 }
 
-// selectJumpHost picks an EC2 instance to use as an SSH jump host.
-// Fallback chain: app server -> metrics server -> error.
-func selectJumpHost(output *terraform.Output) (terraform.Instance, error) {
-	if output.HasAppServers() {
-		return output.Instances[0], nil
-	}
-	if output.HasMetrics() {
-		return output.MetricsServer, nil
-	}
-	return terraform.Instance{}, fmt.Errorf("no jump host available: need at least an app server or metrics server")
-}
-
 func RunDBConnectCmdF(cmd *cobra.Command, args []string) error {
 	if os.Getenv("SSH_AUTH_SOCK") == "" {
 		return fmt.Errorf("ssh agent not running. Please run eval \"$(ssh-agent -s)\" and then ssh-add")
@@ -158,7 +145,7 @@ func RunDBConnectCmdF(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	jumpHost, err := selectJumpHost(output)
+	jumpHost, err := output.JumpHost()
 	if err != nil {
 		return err
 	}
@@ -200,37 +187,9 @@ func RunDBConnectCmdF(cmd *cobra.Command, args []string) error {
 	}()
 
 	// Accept connections in the background and tunnel them via SSH.
-	dialF := sshClient.DialContextF()
-	go func() {
-		for {
-			localConn, err := listener.Accept()
-			if err != nil {
-				// Listener closed — exit goroutine.
-				return
-			}
-			go func(lc net.Conn) {
-				defer lc.Close()
-				remoteConn, err := dialF(ctx, "tcp", dbInst.Endpoint+":5432")
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "failed to dial remote DB: %v\n", err)
-					return
-				}
-				defer remoteConn.Close()
-
-				// Bidirectional copy.
-				done := make(chan struct{}, 2)
-				go func() {
-					io.Copy(remoteConn, lc)
-					done <- struct{}{}
-				}()
-				go func() {
-					io.Copy(lc, remoteConn)
-					done <- struct{}{}
-				}()
-				<-done
-			}(localConn)
-		}
-	}()
+	go sshClient.Forward(ctx, listener, dbInst.Endpoint+":5432", func(err error) {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+	})
 
 	// Build psql connection string and exec.
 	dbName := config.DBName()

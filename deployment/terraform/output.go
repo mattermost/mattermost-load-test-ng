@@ -22,6 +22,7 @@ type output struct {
 			ClusterIdentifier string `json:"cluster_identifier"`
 			Writer            bool   `json:"writer"`
 			DBIdentifier      string `json:"identifier"`
+			DBIResourceID     string `json:"dbi_resource_id"`
 		} `json:"value"`
 	} `json:"dbCluster"`
 	Agents struct {
@@ -66,6 +67,7 @@ type output struct {
 	} `json:"dbSecurityGroup"`
 	RedisServer struct {
 		Value []struct {
+			ClusterID  string          `json:"cluster_id"`
 			CacheNodes []RedisInstance `json:"cache_nodes"`
 		} `json:"value"`
 	} `json:"redisServer"`
@@ -94,18 +96,27 @@ type Output struct {
 	KeycloakDatabaseCluster DBCluster           `json:"keycloakDatabaseCluster"`
 	OpenLDAPServer          Instance            `json:"openldapServer"`
 	RedisServer             RedisInstance       `json:"redisServer"`
+	RedisClusterID          string              `json:"redisClusterID"`
 	EFSAccessPoint          EFSAccessPoint      `json:"efsAccessPoint"`
 	AMIUser                 string              `json:"amiUser"`
 }
 
 // Instance is an AWS EC2 instance resource.
 type Instance struct {
-	PrivateIP      string `json:"private_ip"`
-	PublicIP       string `json:"public_ip"`
-	PublicDNS      string `json:"public_dns"`
-	PrivateDNS     string `json:"private_dns"`
-	Tags           Tags   `json:"tags"`
-	connectionType string
+	ID         string `json:"id"`
+	PrivateIP  string `json:"private_ip"`
+	PublicIP   string `json:"public_ip"`
+	PublicDNS  string `json:"public_dns"`
+	PrivateDNS string `json:"private_dns"`
+	Tags       Tags   `json:"tags"`
+	// RootBlockDevice holds the root EBS volume of the instance.
+	RootBlockDevice []BlockDevice `json:"root_block_device"`
+	connectionType  string
+}
+
+// BlockDevice is an EBS volume attached to an instance.
+type BlockDevice struct {
+	VolumeID string `json:"volume_id"`
 }
 
 func (i *Instance) SetConnectionType(connType string) {
@@ -148,8 +159,9 @@ func (i Instance) GetConnectionDNS() string {
 
 // ElasticSearchDomain is an AWS Elasticsearch domain.
 type ElasticSearchDomain struct {
-	Endpoint string `json:"endpoint"`
-	Tags     Tags   `json:"tags"`
+	Endpoint   string `json:"endpoint"`
+	DomainName string `json:"domain_name"`
+	Tags       Tags   `json:"tags"`
 }
 
 type RedisInstance struct {
@@ -173,6 +185,9 @@ type DBInstance struct {
 	DBIdentifier string
 	Endpoint     string
 	IsWriter     bool
+	// DBIResourceID is the region-unique, immutable identifier of the instance
+	// (db-XXXX), used by Performance Insights and Enhanced Monitoring.
+	DBIResourceID string
 }
 
 // DBCluster defines a RDS cluster instance resource.
@@ -253,9 +268,10 @@ func (t *Terraform) loadOutput() error {
 	if len(o.DBCluster.Value) > 0 {
 		for _, inst := range o.DBCluster.Value {
 			outputv2.DBCluster.Instances = append(outputv2.DBCluster.Instances, DBInstance{
-				DBIdentifier: inst.DBIdentifier,
-				Endpoint:     inst.Endpoint,
-				IsWriter:     inst.Writer,
+				DBIdentifier:  inst.DBIdentifier,
+				Endpoint:      inst.Endpoint,
+				IsWriter:      inst.Writer,
+				DBIResourceID: inst.DBIResourceID,
 			})
 		}
 		outputv2.DBCluster.ClusterIdentifier = o.DBCluster.Value[0].ClusterIdentifier
@@ -303,6 +319,7 @@ func (t *Terraform) loadOutput() error {
 			return errors.New("No cache_nodes entry found in Terraform value output for Redis")
 		}
 		outputv2.RedisServer = o.RedisServer.Value[0].CacheNodes[0]
+		outputv2.RedisClusterID = o.RedisServer.Value[0].ClusterID
 	}
 
 	if len(o.EFSaccessPoint.Value) > 0 {
@@ -418,4 +435,17 @@ func (o *Output) DBWriter() string {
 		}
 	}
 	return ""
+}
+
+// JumpHost picks an EC2 instance that can be used as an SSH jump host to reach
+// private resources such as the database: the first app server, else the
+// metrics server.
+func (o *Output) JumpHost() (Instance, error) {
+	if o.HasAppServers() {
+		return o.Instances[0], nil
+	}
+	if o.HasMetrics() {
+		return o.MetricsServer, nil
+	}
+	return Instance{}, errors.New("no jump host available: need at least an app server or metrics server")
 }

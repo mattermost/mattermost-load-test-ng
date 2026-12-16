@@ -146,6 +146,8 @@ go run ./cmd/ltctl deployment destroy
 
 This will permanently destroy all resources for the current deployment.
 
+To keep the metrics, logs, profiles, AWS metrics and a summary of the Mattermost data, export them first with `ltctl results export`, or set `ExportSettings` in the deployer config to export automatically on destroy. See [Exporting load-test results](results_export.md).
+
 ## Comparing results
 
 To compare the results of your load tests, see [here](compare.md).
