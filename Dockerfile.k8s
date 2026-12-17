@@ -1,9 +1,11 @@
 # Multi-stage, airgap-friendly OCI image for running mattermost-load-test-ng on Kubernetes.
 # Override BUILDER_IMAGE / RUNTIME_IMAGE with sha256-pinned mirrors in airgapped environments.
-ARG BUILDER_IMAGE=golang:1.27.3-alpine3.21
-ARG RUNTIME_IMAGE=alpine:3.21
+ARG BUILDER_IMAGE=docker.io/library/golang:1.26-alpine
+ARG RUNTIME_IMAGE=docker.io/library/alpine:3.21
 
 FROM ${BUILDER_IMAGE} AS builder
+
+ENV GOTOOLCHAIN=auto
 
 WORKDIR /src
 
