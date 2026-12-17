@@ -451,3 +451,81 @@ func TestBrowserAgentConfigValidation(t *testing.T) {
 			JSON().Object().ContainsKey("error")
 	})
 }
+
+func TestResolveAgentUserIdentity(t *testing.T) {
+	t.Run("defaults to zero offset and agentId prefix", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/loadagent/create?id=lt0", nil)
+		offset, prefix, err := resolveAgentUserIdentity(req, "lt0", nil, "")
+		require.NoError(t, err)
+		require.Equal(t, 0, offset)
+		require.Equal(t, "lt0", prefix)
+	})
+
+	t.Run("env var fallback", func(t *testing.T) {
+		t.Setenv("LT_USER_OFFSET", "1000")
+		t.Setenv("LT_USER_PREFIX", "testuser")
+		req := httptest.NewRequest(http.MethodPost, "/loadagent/create?id=lt1", nil)
+		offset, prefix, err := resolveAgentUserIdentity(req, "lt1", nil, "")
+		require.NoError(t, err)
+		require.Equal(t, 1000, offset)
+		require.Equal(t, "testuser", prefix)
+	})
+
+	t.Run("query params override body and env", func(t *testing.T) {
+		t.Setenv("LT_USER_OFFSET", "1000")
+		t.Setenv("LT_USER_PREFIX", "envuser")
+		bodyOffset := 500
+		req := httptest.NewRequest(http.MethodPost, "/loadagent/create?id=lt2&user_offset=2000&user_prefix=qprefix", nil)
+		offset, prefix, err := resolveAgentUserIdentity(req, "lt2", &bodyOffset, "bodyprefix")
+		require.NoError(t, err)
+		require.Equal(t, 2000, offset)
+		require.Equal(t, "qprefix", prefix)
+	})
+
+	t.Run("rejects negative or invalid user_offset", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/loadagent/create?id=lt0&user_offset=-5", nil)
+		_, _, err := resolveAgentUserIdentity(req, "lt0", nil, "")
+		require.Error(t, err)
+
+		reqBad := httptest.NewRequest(http.MethodPost, "/loadagent/create?id=lt0&user_offset=abc", nil)
+		_, _, err = resolveAgentUserIdentity(reqBad, "lt0", nil, "")
+		require.Error(t, err)
+	})
+}
+
+func TestAgentCreateWithUserOffsetAndPrefix(t *testing.T) {
+	setupAgentType(t, deployment.AgentTypeServer)
+
+	handler := SetupAPIRouter(logger.New(&logger.Settings{}), logger.New(&logger.Settings{}))
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	mmServer := createFakeMMServer()
+	defer mmServer.Close()
+
+	e := httpexpect.New(t, server.URL+"/loadagent")
+
+	ltConfig := loadtest.Config{}
+	require.NoError(t, defaults.Set(&ltConfig))
+	ltConfig.UserControllerConfiguration.ServerVersion = control.MinSupportedVersion.String()
+	ltConfig.ConnectionConfiguration.ServerURL = mmServer.URL
+	ltConfig.UsersConfiguration.MaxActiveUsers = 100
+
+	rd := requestData{LoadTestConfig: ltConfig}
+
+	e.POST("/create").
+		WithQuery("id", "lt0").
+		WithQuery("user_offset", 500).
+		WithQuery("user_prefix", "testuser").
+		WithJSON(rd).
+		Expect().Status(http.StatusCreated).
+		JSON().Object().ValueEqual("id", "lt0")
+	e.DELETE("lt0").Expect().Status(http.StatusOK)
+
+	e.POST("/create").
+		WithQuery("id", "lt1").
+		WithQuery("user_offset", -1).
+		WithJSON(rd).
+		Expect().Status(http.StatusBadRequest).
+		JSON().Object().ContainsKey("error")
+}

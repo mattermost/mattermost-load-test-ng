@@ -36,7 +36,7 @@ type errorTrack struct {
 	totalErrors int64
 }
 
-func createAgent(agent *client.Agent, ltConfig loadtest.Config) error {
+func createAgent(agent *client.Agent, ltConfig loadtest.Config, agentCfg LoadAgentConfig) error {
 	// TODO: UserController config should probably come from the upper layer
 	// and be passed through.
 	var ucConfig interface{}
@@ -51,7 +51,11 @@ func createAgent(agent *client.Agent, ltConfig loadtest.Config) error {
 		return fmt.Errorf("cluster: failed to read controller config: %w", err)
 	}
 
-	if _, err := agent.Create(&ltConfig, ucConfig); err != nil {
+	opts := client.CreateOptions{
+		UserOffset: agentCfg.UserOffset,
+		UserPrefix: agentCfg.UserPrefix,
+	}
+	if _, err := agent.CreateWithOptions(&ltConfig, ucConfig, opts); err != nil {
 		return fmt.Errorf("cluster: failed to create agent: %w", err)
 	}
 
@@ -82,7 +86,7 @@ func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, log *mlog.Logg
 			continue
 		}
 
-		if err := createAgent(agent, ltConfig); err != nil {
+		if err := createAgent(agent, ltConfig, config.Agents[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -101,7 +105,7 @@ func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, log *mlog.Logg
 			continue
 		}
 
-		if err := createAgent(browserAgent, ltConfig); err != nil {
+		if err := createAgent(browserAgent, ltConfig, config.BrowserAgents[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -225,11 +229,11 @@ func (c *LoadAgentCluster) DecrementUsers(n int) error {
 // Status returns the current status of the LoadAgentCluster.
 func (c *LoadAgentCluster) Status() (Status, error) {
 	var status Status
-	for _, agent := range c.agents {
+	for i, agent := range c.agents {
 		st, err := agent.Status()
 		// Agent probably crashed. We create it again.
 		if errors.Is(err, client.ErrAgentNotFound) {
-			if err := createAgent(agent, c.ltConfig); err != nil {
+			if err := createAgent(agent, c.ltConfig, c.config.Agents[i]); err != nil {
 				c.log.Error("agent create failed", mlog.Err(err))
 			}
 		} else if err != nil {
@@ -254,11 +258,11 @@ func (c *LoadAgentCluster) Status() (Status, error) {
 		status.NumErrors += currentError + totalErrors
 	}
 
-	for _, browserAgent := range c.browserAgents {
+	for i, browserAgent := range c.browserAgents {
 		st, err := browserAgent.Status()
 		// Agent probably crashed. We create it again.
 		if errors.Is(err, client.ErrAgentNotFound) {
-			if err := createAgent(browserAgent, c.ltConfig); err != nil {
+			if err := createAgent(browserAgent, c.ltConfig, c.config.BrowserAgents[i]); err != nil {
 				c.log.Error("browser agent create failed", mlog.Err(err))
 			}
 

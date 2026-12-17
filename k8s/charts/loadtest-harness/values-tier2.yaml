@@ -1,0 +1,27 @@
+# Tier 2: 2,000 Active Concurrent WebSocket Users (Airgap HA / Break-Even)
+# Matches plan §3.2: 2 lt-agent pods (4 vCPU / 8 GiB, 1,000 users/pod, offsets 0 & 1000).
+
+agent:
+  replicas: 2
+  usersPerPod: 1000
+  userPrefix: "testuser"
+  resources:
+    requests:
+      cpu: "2"
+      memory: "4Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+
+coordinator:
+  bounded: true
+  maxActiveUsers: 2000
+  numUsersInc: 20
+  numUsersDec: 20
+  restTimeSec: 2
+  # 30m steady-state window + ramp
+  durationSeconds: 2400
+
+seed:
+  numTeams: 5
+  numChannels: 12000

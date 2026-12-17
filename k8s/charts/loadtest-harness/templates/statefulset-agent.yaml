@@ -1,0 +1,95 @@
+{{- $fullname := include "loadtest-harness.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-lt-agent
+  labels:
+    {{- include "loadtest-harness.labels" . | nindent 4 }}
+    app.kubernetes.io/component: lt-agent
+spec:
+  serviceName: {{ $fullname }}-lt-agent
+  podManagementPolicy: Parallel
+  replicas: {{ .Values.agent.replicas }}
+  selector:
+    matchLabels:
+      {{- include "loadtest-harness.labels" . | nindent 6 }}
+      app.kubernetes.io/component: lt-agent
+  template:
+    metadata:
+      labels:
+        {{- include "loadtest-harness.labels" . | nindent 8 }}
+        app.kubernetes.io/component: lt-agent
+      {{- if .Values.monitoring.podAnnotations }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.agent.port | quote }}
+        prometheus.io/path: "/metrics"
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.agent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ltapi
+          image: {{ include "loadtest-harness.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              ORDINAL="${POD_NAME##*-}"
+              export LT_USER_OFFSET=$((ORDINAL * USERS_PER_POD))
+              export LT_USER_PREFIX="${USER_PREFIX}"
+              exec /usr/local/bin/ltapi -p "${LTAPI_PORT}"
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: USERS_PER_POD
+              value: {{ .Values.agent.usersPerPod | quote }}
+            - name: USER_PREFIX
+              value: {{ .Values.agent.userPrefix | quote }}
+            - name: LTAPI_PORT
+              value: {{ .Values.agent.port | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.agent.port }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /version
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /version
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          volumeMounts:
+            - name: work
+              mountPath: /app/work
+      volumes:
+        - name: work
+          emptyDir: {}

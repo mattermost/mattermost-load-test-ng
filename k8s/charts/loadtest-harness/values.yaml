@@ -1,0 +1,119 @@
+# Cluster-agnostic defaults for mattermost-load-test-ng on Kubernetes.
+# Covers Tiers 1 (500 active users) and 2 (2,000 active users).
+# No distribution-specific StorageClass, Ingress, or cloud provider assumptions.
+
+global:
+  # Optional private/airgap registry prefix, e.g. "registry.internal.example/mirror"
+  imageRegistry: ""
+
+image:
+  repository: mattermost/mattermost-load-test-ng
+  tag: k8s-latest
+  # Optional sha256 digest override for airgapped/immutable runs
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Target Mattermost installation under test (deployed separately by the user).
+target:
+  # HTTP(S) URL of the Mattermost service, e.g. "http://mattermost.mattermost.svc.cluster.local:8065"
+  siteURL: ""
+  # WebSocket URL (derived from siteURL if omitted: http->ws, https->wss)
+  websocketURL: ""
+  # Namespace where the Mattermost pods run (used in K8s-native PromQL selectors)
+  mattermostNamespace: "mattermost"
+  # Optional server version override (empty = auto-detect from X-Version-Id header)
+  serverVersion: ""
+
+# Credentials MUST be supplied via an existing Kubernetes Secret (never committed or placed in ConfigMaps).
+# Expected keys:
+#   - admin-email
+#   - admin-password
+#   - db-dsn (required only when seed.enabled or dbRestore.enabled)
+credentials:
+  existingSecret: "mattermost-loadtest-credentials"
+
+agent:
+  replicas: 1
+  port: 4000
+  usersPerPod: 500
+  userPrefix: "testuser"
+  controllerType: "simulative"
+  avgSessionsPerUser: 1
+  percentOfUsersAreAdmin: 0.0005
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "2"
+      memory: "4Gi"
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+coordinator:
+  enabled: true
+  # Bounded mode disables Prometheus alerts and ramps to maxActiveUsers for durationSeconds.
+  bounded: true
+  maxActiveUsers: 500
+  numUsersInc: 10
+  numUsersDec: 10
+  restTimeSec: 2
+  # Total coordinator run duration in seconds (0 = run until stopped or converged)
+  durationSeconds: 900
+  prometheusURL: "http://prometheus-operated.monitoring.svc.cluster.local:9090"
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "1"
+      memory: "1Gi"
+  nodeSelector: {}
+  tolerations: []
+
+# Optional seeding Job (runs `ltagent init` against target.siteURL).
+seed:
+  enabled: false
+  numTeams: 2
+  numChannels: 2500
+  numPosts: 0
+  numReactions: 0
+  numAdmins: 0
+  backoffLimit: 0
+
+# Optional PVC for storing/restoring DB snapshots.
+# Omit storageClassName to use the cluster's default StorageClass.
+snapshots:
+  enabled: false
+  storageClassName: ""
+  size: "10Gi"
+  accessModes:
+    - ReadWriteOnce
+
+monitoring:
+  # Adds standard prometheus.io/scrape annotations to lt-agent pods.
+  podAnnotations: true
+  # Creates a Prometheus Operator ServiceMonitor (requires monitoring.coreos.com/v1 CRD).
+  serviceMonitor:
+    enabled: false
+    interval: "15s"
+    scrapeTimeout: "10s"
+    labels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop:
+      - ALL

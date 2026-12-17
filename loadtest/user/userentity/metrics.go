@@ -21,6 +21,38 @@ func (ue *UserEntity) decWebSocketConnections() {
 	}
 }
 
+func (ue *UserEntity) incWebSocketReconnects(reason string) {
+	if ue.metrics != nil {
+		ue.metrics.WebSocketReconnects.With(prometheus.Labels{
+			"reason": reason,
+		}).Inc()
+	}
+}
+
+func (ue *UserEntity) incWebSocketSeqMismatch() {
+	if ue.metrics != nil {
+		ue.metrics.WebSocketSeqMismatch.Inc()
+	}
+}
+
+func (ue *UserEntity) incWebSocketConnIDReset() {
+	if ue.metrics != nil {
+		ue.metrics.WebSocketConnIDReset.Inc()
+	}
+}
+
+func (ue *UserEntity) observeWebSocketReconnectDuration(elapsed float64) {
+	if ue.metrics != nil {
+		ue.metrics.WebSocketReconnectDuration.Observe(elapsed)
+	}
+}
+
+func (ue *UserEntity) observeWebSocketPostDelivery(elapsed float64) {
+	if ue.metrics != nil {
+		ue.metrics.WebSocketPostDelivery.Observe(elapsed)
+	}
+}
+
 func (ue *UserEntity) incHTTPErrors(path, method string, status int) {
 	if ue.metrics != nil {
 		ue.metrics.HTTPErrors.With(prometheus.Labels{

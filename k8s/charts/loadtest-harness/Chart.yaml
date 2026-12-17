@@ -1,0 +1,6 @@
+apiVersion: v2
+name: loadtest-harness
+description: Cluster-agnostic Kubernetes load-test harness for mattermost-load-test-ng (Tiers 1 and 2)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

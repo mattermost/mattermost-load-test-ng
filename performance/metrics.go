@@ -17,10 +17,15 @@ const (
 )
 
 type UserEntityMetrics struct {
-	HTTPRequestTimes     prometheus.Histogram
-	HTTPErrors           *prometheus.CounterVec
-	HTTPTimeouts         *prometheus.CounterVec
-	WebSocketConnections prometheus.Gauge
+	HTTPRequestTimes           prometheus.Histogram
+	HTTPErrors                 *prometheus.CounterVec
+	HTTPTimeouts               *prometheus.CounterVec
+	WebSocketConnections       prometheus.Gauge
+	WebSocketReconnects        *prometheus.CounterVec
+	WebSocketSeqMismatch       prometheus.Counter
+	WebSocketConnIDReset       prometheus.Counter
+	WebSocketReconnectDuration prometheus.Histogram
+	WebSocketPostDelivery      prometheus.Histogram
 }
 
 type Metrics struct {
@@ -65,6 +70,49 @@ func NewMetrics() *Metrics {
 		Help:      "The total number of active WebSocket connections.",
 	})
 	m.registry.MustRegister(m.ueMetrics.WebSocketConnections)
+
+	m.ueMetrics.WebSocketReconnects = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "reconnects_total",
+		Help:      "The total number of WebSocket reconnect attempts.",
+	},
+		[]string{"reason"})
+	m.registry.MustRegister(m.ueMetrics.WebSocketReconnects)
+
+	m.ueMetrics.WebSocketSeqMismatch = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "seq_mismatch_total",
+		Help:      "The total number of WebSocket sequence number mismatches.",
+	})
+	m.registry.MustRegister(m.ueMetrics.WebSocketSeqMismatch)
+
+	m.ueMetrics.WebSocketConnIDReset = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "conn_id_reset_total",
+		Help:      "The total number of WebSocket connection_id resets.",
+	})
+	m.registry.MustRegister(m.ueMetrics.WebSocketConnIDReset)
+
+	m.ueMetrics.WebSocketReconnectDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "reconnect_duration_seconds",
+		Help:      "The time taken from WebSocket disconnect to successful reconnection.",
+		Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60},
+	})
+	m.registry.MustRegister(m.ueMetrics.WebSocketReconnectDuration)
+
+	m.ueMetrics.WebSocketPostDelivery = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "post_delivery_seconds",
+		Help:      "The elapsed time from post creation to WebSocket posted event receipt.",
+		Buckets:   []float64{0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+	})
+	m.registry.MustRegister(m.ueMetrics.WebSocketPostDelivery)
 
 	return &m
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore"
@@ -21,9 +22,19 @@ const (
 	minWebsocketReconnectDuration = 3 * time.Second
 	maxWebsocketReconnectDuration = 5 * time.Minute
 	maxWebsocketFails             = 7
+
+	wsReconnectReasonDisconnect  = "disconnect"
+	wsReconnectReasonSeqMismatch = "seq_mismatch"
+	wsReconnectReasonDialError   = "dial_error"
+	wsReconnectReasonAdvisory    = "advisory"
+
+	wsEventReconnectAdvisory = "reconnect_advisory"
 )
 
-var errSeqMismatch = errors.New("mismatch in server sequence number")
+var (
+	errSeqMismatch       = errors.New("mismatch in server sequence number")
+	errReconnectAdvisory = errors.New("server requested reconnect advisory")
+)
 
 func (ue *UserEntity) handleReactionEvent(ev *model.WebSocketEvent) error {
 	var data string
@@ -80,6 +91,12 @@ func (ue *UserEntity) handlePostEvent(ev *model.WebSocketEvent) error {
 		return err
 	}
 
+	if ev.EventType() == model.WebsocketEventPosted && post != nil && post.CreateAt > 0 {
+		if lag := time.Since(time.UnixMilli(post.CreateAt)).Seconds(); lag >= 0 {
+			ue.observeWebSocketPostDelivery(lag)
+		}
+	}
+
 	switch ev.EventType() {
 	case model.WebsocketEventPosted, model.WebsocketEventPostEdited:
 		currentChannel, err := ue.store.CurrentChannel()
@@ -108,7 +125,7 @@ func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 			// Then we reset sequence number to 0.
 			if ue.wsConnID != "" && ue.wsConnID != connID {
 				mlog.Debug("Long timeout, or server restart, or sequence number not found")
-				// In future, we can add the missed event callback here.
+				ue.incWebSocketConnIDReset()
 				ue.wsServerSeq = 0
 			}
 			ue.wsConnID = connID
@@ -119,12 +136,15 @@ func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 	// we just disconnect and reconnect.
 	if ev.GetSequence() != ue.wsServerSeq {
 		mlog.Warn("Missed websocket event", mlog.Int("got", ev.GetSequence()), mlog.Int("expected", ue.wsServerSeq))
+		ue.incWebSocketSeqMismatch()
 		return errSeqMismatch
 	}
 
 	ue.wsServerSeq = ev.GetSequence() + 1
 
 	switch ev.EventType() {
+	case wsEventReconnectAdvisory:
+		return errReconnectAdvisory
 	case model.WebsocketEventReactionAdded, model.WebsocketEventReactionRemoved:
 		return ue.handleReactionEvent(ev)
 	case model.WebsocketEventPosted, model.WebsocketEventPostEdited, model.WebsocketEventPostDeleted:
@@ -134,11 +154,42 @@ func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 	return nil
 }
 
+func reconnectAdvisoryDelay(ev *model.WebSocketEvent) time.Duration {
+	maxDelay := minWebsocketReconnectDuration
+	if ev != nil {
+		data := ev.GetData()
+		for _, key := range []string{"max_delay_ms", "jitter_ms"} {
+			if raw, ok := data[key]; ok {
+				switch v := raw.(type) {
+				case float64:
+					if v > 0 {
+						maxDelay = time.Duration(v) * time.Millisecond
+					}
+				case int:
+					if v > 0 {
+						maxDelay = time.Duration(v) * time.Millisecond
+					}
+				case int64:
+					if v > 0 {
+						maxDelay = time.Duration(v) * time.Millisecond
+					}
+				}
+				break
+			}
+		}
+	}
+	if maxDelay <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int64N(int64(maxDelay)))
+}
+
 // listen starts to listen for messages on various channels.
 // It will keep reconnecting if the connection closes.
 // Only on calling Disconnect explicitly, it will return.
 func (ue *UserEntity) listen(errChan chan error) {
 	connectionFailCount := 0
+	var disconnectedAt time.Time
 start:
 	for {
 		client, err := websocket.NewClient4(&websocket.ClientParams{
@@ -149,6 +200,9 @@ start:
 		})
 		if err != nil {
 			errChan <- fmt.Errorf("userentity: websocketClient creation error: %w", err)
+			if !disconnectedAt.IsZero() {
+				ue.incWebSocketReconnects(wsReconnectReasonDialError)
+			}
 			connectionFailCount++
 			select {
 			// Draining the channel to avoid blocking the sender.
@@ -163,6 +217,12 @@ start:
 			continue
 		}
 
+		if !disconnectedAt.IsZero() {
+			ue.observeWebSocketReconnectDuration(time.Since(disconnectedAt).Seconds())
+			disconnectedAt = time.Time{}
+		}
+		connectionFailCount = 0
+
 		ue.incWebSocketConnections()
 
 		var chanClosed bool
@@ -174,10 +234,25 @@ start:
 					break
 				}
 				if err := ue.wsEventHandler(ev); err != nil {
-					if err == errSeqMismatch {
-						// Disconnect and reconnect.
+					if errors.Is(err, errSeqMismatch) {
+						ue.incWebSocketReconnects(wsReconnectReasonSeqMismatch)
+						disconnectedAt = time.Now()
 						client.Close()
 						ue.decWebSocketConnections()
+						continue start
+					}
+					if errors.Is(err, errReconnectAdvisory) {
+						ue.incWebSocketReconnects(wsReconnectReasonAdvisory)
+						disconnectedAt = time.Now()
+						client.Close()
+						ue.decWebSocketConnections()
+						delay := reconnectAdvisoryDelay(ev)
+						select {
+						case <-ue.wsClosing:
+							close(ue.wsClosed)
+							return
+						case <-time.After(delay):
+						}
 						continue start
 					}
 					errChan <- fmt.Errorf("userentity: error in wsEventHandler: %w", err)
@@ -225,6 +300,8 @@ start:
 		}
 
 		ue.decWebSocketConnections()
+		ue.incWebSocketReconnects(wsReconnectReasonDisconnect)
+		disconnectedAt = time.Now()
 
 		connectionFailCount++
 		select {

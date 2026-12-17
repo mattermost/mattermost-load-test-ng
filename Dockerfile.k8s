@@ -1,0 +1,46 @@
+# Multi-stage, airgap-friendly OCI image for running mattermost-load-test-ng on Kubernetes.
+# Override BUILDER_IMAGE / RUNTIME_IMAGE with sha256-pinned mirrors in airgapped environments.
+ARG BUILDER_IMAGE=golang:1.27.3-alpine3.21
+ARG RUNTIME_IMAGE=alpine:3.21
+
+FROM ${BUILDER_IMAGE} AS builder
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+RUN mkdir -p /out && \
+    for bin in ltapi ltcoordinator ltagent ltctl ltldap; do \
+      CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+        go build -mod=readonly -trimpath -ldflags="-s -w" \
+        -o /out/${bin} ./cmd/${bin}; \
+    done
+
+FROM ${RUNTIME_IMAGE}
+
+RUN apk add --no-cache ca-certificates tzdata jq curl && \
+    addgroup -g 65532 -S loadtest && \
+    adduser -u 65532 -S -G loadtest -h /app loadtest && \
+    mkdir -p /app/config /app/work && \
+    chown -R 65532:65532 /app
+
+COPY --from=builder /out/ltapi /usr/local/bin/ltapi
+COPY --from=builder /out/ltcoordinator /usr/local/bin/ltcoordinator
+COPY --from=builder /out/ltagent /usr/local/bin/ltagent
+COPY --from=builder /out/ltctl /usr/local/bin/ltctl
+COPY --from=builder /out/ltldap /usr/local/bin/ltldap
+COPY --from=builder --chown=65532:65532 /src/config/*.sample.json /app/config/
+
+WORKDIR /app/work
+USER 65532:65532
+
+EXPOSE 4000
+
+ENTRYPOINT ["/usr/local/bin/ltapi"]
+CMD ["-p", "4000"]

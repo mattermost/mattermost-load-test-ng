@@ -1,0 +1,27 @@
+# Tier 1: 500 Active Concurrent WebSocket Users (Fast Inner Loop / Airgap Small)
+# Matches plan §3.2: 1 lt-agent pod (2 vCPU / 4 GiB, 500 users/pod).
+
+agent:
+  replicas: 1
+  usersPerPod: 500
+  userPrefix: "testuser"
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "2"
+      memory: "4Gi"
+
+coordinator:
+  bounded: true
+  maxActiveUsers: 500
+  numUsersInc: 10
+  numUsersDec: 10
+  restTimeSec: 2
+  # 15m steady-state window + ramp
+  durationSeconds: 1200
+
+seed:
+  numTeams: 2
+  numChannels: 2500

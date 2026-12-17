@@ -15,6 +15,10 @@ type LoadAgentConfig struct {
 	Id string `default:"lt0" validate:"notempty"`
 	// The API URL used to control the specified load-test instance.
 	ApiURL string `default:"http://localhost:4000" validate:"url"`
+	// Optional starting offset added to user IDs created on this agent.
+	UserOffset int `default:"0" validate:"range:[0,]"`
+	// Optional username/email prefix for users created on this agent (defaults to Id).
+	UserPrefix string `default:""`
 }
 
 // LoadAgentClusterConfig holds information regarding the cluster of load-test

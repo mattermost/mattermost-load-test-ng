@@ -1,0 +1,81 @@
+{{- if .Values.seed.enabled }}
+{{- $fullname := include "loadtest-harness.fullname" . -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-lt-seed
+  labels:
+    {{- include "loadtest-harness.labels" . | nindent 4 }}
+    app.kubernetes.io/component: lt-seed
+spec:
+  backoffLimit: {{ .Values.seed.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "loadtest-harness.labels" . | nindent 8 }}
+        app.kubernetes.io/component: lt-seed
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ltagent-init
+          image: {{ include "loadtest-harness.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              jq \
+                --arg email "${MM_ADMIN_EMAIL}" \
+                --arg pass "${MM_ADMIN_PASSWORD}" \
+                '.ConnectionConfiguration.AdminEmail = $email | .ConnectionConfiguration.AdminPassword = $pass' \
+                /etc/loadtest/config.template.json > /tmp/config.json
+              exec /usr/local/bin/ltagent init -c /tmp/config.json --user-prefix "${USER_PREFIX}"
+          env:
+            - name: USER_PREFIX
+              value: {{ .Values.agent.userPrefix | quote }}
+            - name: MM_ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.existingSecret }}
+                  key: admin-email
+            - name: MM_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.existingSecret }}
+                  key: admin-password
+            - name: MM_DB_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.existingSecret }}
+                  key: db-dsn
+                  optional: true
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loadtest
+              readOnly: true
+            - name: work
+              mountPath: /app/work
+            {{- if .Values.snapshots.enabled }}
+            - name: snapshots
+              mountPath: /snapshots
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}-config
+        - name: work
+          emptyDir: {}
+        {{- if .Values.snapshots.enabled }}
+        - name: snapshots
+          persistentVolumeClaim:
+            claimName: {{ $fullname }}-snapshots
+        {{- end }}
+{{- end }}

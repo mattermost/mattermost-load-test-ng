@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
@@ -98,9 +99,20 @@ func (a *Agent) Id() string {
 	return a.id
 }
 
+// CreateOptions configures optional per-agent user identity parameters.
+type CreateOptions struct {
+	UserOffset int
+	UserPrefix string
+}
+
 // Create creates a new load-test agent resource with the given configs.
 // Returns the load-test agent status or an error in case of failure.
 func (a *Agent) Create(ltConfig *loadtest.Config, ucConfig interface{}) (loadtest.Status, error) {
+	return a.CreateWithOptions(ltConfig, ucConfig, CreateOptions{})
+}
+
+// CreateWithOptions creates a new load-test agent resource with optional user offset and prefix.
+func (a *Agent) CreateWithOptions(ltConfig *loadtest.Config, ucConfig interface{}, opts CreateOptions) (loadtest.Status, error) {
 	var status loadtest.Status
 	if ltConfig == nil {
 		return status, errors.New("client: ltConfig should not be nil")
@@ -145,7 +157,15 @@ func (a *Agent) Create(ltConfig *loadtest.Config, ucConfig interface{}) (loadtes
 	if err != nil {
 		return status, err
 	}
-	resp, err := a.apiPost(a.apiURL+"create?id="+a.id, configData)
+	q := url.Values{}
+	q.Set("id", a.id)
+	if opts.UserOffset > 0 {
+		q.Set("user_offset", strconv.Itoa(opts.UserOffset))
+	}
+	if opts.UserPrefix != "" {
+		q.Set("user_prefix", opts.UserPrefix)
+	}
+	resp, err := a.apiPost(a.apiURL+"create?"+q.Encode(), configData)
 	if err != nil {
 		return status, err
 	}

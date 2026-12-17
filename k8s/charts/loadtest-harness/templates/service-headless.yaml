@@ -1,0 +1,19 @@
+{{- $fullname := include "loadtest-harness.fullname" . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-lt-agent
+  labels:
+    {{- include "loadtest-harness.labels" . | nindent 4 }}
+    app.kubernetes.io/component: lt-agent
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    {{- include "loadtest-harness.labels" . | nindent 4 }}
+    app.kubernetes.io/component: lt-agent
+  ports:
+    - name: http
+      port: {{ .Values.agent.port }}
+      targetPort: http
+      protocol: TCP

@@ -50,11 +50,50 @@ func getAmount(r *http.Request) (int, error) {
 	return int(amount), err
 }
 
+func resolveAgentUserIdentity(r *http.Request, agentId string, bodyOffset *int, bodyPrefix string) (int, string, error) {
+	userOffset := 0
+	if envOffset := strings.TrimSpace(os.Getenv("LT_USER_OFFSET")); envOffset != "" {
+		v, err := strconv.Atoi(envOffset)
+		if err != nil || v < 0 {
+			return 0, "", fmt.Errorf("invalid LT_USER_OFFSET: %q", envOffset)
+		}
+		userOffset = v
+	}
+	if bodyOffset != nil {
+		if *bodyOffset < 0 {
+			return 0, "", fmt.Errorf("invalid user_offset: %d", *bodyOffset)
+		}
+		userOffset = *bodyOffset
+	}
+	if qOffset := strings.TrimSpace(r.URL.Query().Get("user_offset")); qOffset != "" {
+		v, err := strconv.Atoi(qOffset)
+		if err != nil || v < 0 {
+			return 0, "", fmt.Errorf("invalid user_offset: %q", qOffset)
+		}
+		userOffset = v
+	}
+
+	userPrefix := agentId
+	if envPrefix := strings.TrimSpace(os.Getenv("LT_USER_PREFIX")); envPrefix != "" {
+		userPrefix = envPrefix
+	}
+	if strings.TrimSpace(bodyPrefix) != "" {
+		userPrefix = strings.TrimSpace(bodyPrefix)
+	}
+	if qPrefix := strings.TrimSpace(r.URL.Query().Get("user_prefix")); qPrefix != "" {
+		userPrefix = qPrefix
+	}
+
+	return userOffset, userPrefix, nil
+}
+
 func (a *api) createLoadAgentHandler(w http.ResponseWriter, r *http.Request) {
 	var data struct {
 		LoadTestConfig         loadtest.Config
 		SimpleControllerConfig *simplecontroller.Config `json:",omitempty"`
 		SimulControllerConfig  *simulcontroller.Config  `json:",omitempty"`
+		UserOffset             *int                     `json:"user_offset,omitempty"`
+		UserPrefix             string                   `json:"user_prefix,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		writeAgentResponse(w, http.StatusBadRequest, &client.AgentResponse{
@@ -141,13 +180,24 @@ func (a *api) createLoadAgentHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	newC, err := NewControllerWrapper(&ltConfig, ucConfig, 0, agentId, a.metrics, isBAInstance)
+	userOffset, userPrefix, err := resolveAgentUserIdentity(r, agentId, data.UserOffset, data.UserPrefix)
+	if err != nil {
+		writeAgentResponse(w, http.StatusBadRequest, &client.AgentResponse{
+			Id:      agentId,
+			Message: "load-test agent creation failed",
+			Error:   err.Error(),
+		})
+		return
+	}
+
+	newC, err := NewControllerWrapper(&ltConfig, ucConfig, userOffset, userPrefix, a.metrics, isBAInstance)
 	if err != nil {
 		writeAgentResponse(w, http.StatusBadRequest, &client.AgentResponse{
 			Id:      agentId,
 			Message: "load-test agent creation failed",
 			Error:   fmt.Sprintf("could not create agent: %s", err),
 		})
+		return
 	}
 
 	lt, err := loadtest.New(&ltConfig, newC, a.agentLog, isBAInstance)

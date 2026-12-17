@@ -1,0 +1,110 @@
+{{- if .Values.coordinator.enabled }}
+{{- $fullname := include "loadtest-harness.fullname" . -}}
+{{- $agentService := printf "%s-lt-agent" $fullname -}}
+{{- $replicas := int .Values.agent.replicas -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $fullname }}-lt-coordinator
+  labels:
+    {{- include "loadtest-harness.labels" . | nindent 4 }}
+    app.kubernetes.io/component: lt-coordinator
+spec:
+  backoffLimit: {{ .Values.coordinator.backoffLimit }}
+  ttlSecondsAfterFinished: {{ .Values.coordinator.ttlSecondsAfterFinished }}
+  template:
+    metadata:
+      labels:
+        {{- include "loadtest-harness.labels" . | nindent 8 }}
+        app.kubernetes.io/component: lt-coordinator
+    spec:
+      restartPolicy: Never
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.coordinator.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.coordinator.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ltcoordinator
+          image: {{ include "loadtest-harness.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              if [ -z "${MM_ADMIN_EMAIL:-}" ] || [ -z "${MM_ADMIN_PASSWORD:-}" ]; then
+                echo "MM_ADMIN_EMAIL and MM_ADMIN_PASSWORD must be provided via Secret" >&2
+                exit 1
+              fi
+
+              jq \
+                --arg email "${MM_ADMIN_EMAIL}" \
+                --arg pass "${MM_ADMIN_PASSWORD}" \
+                '.ConnectionConfiguration.AdminEmail = $email | .ConnectionConfiguration.AdminPassword = $pass' \
+                /etc/loadtest/config.template.json > /tmp/config.json
+
+              i=0
+              while [ "$i" -lt "${AGENT_REPLICAS}" ]; do
+                AGENT_URL="http://{{ $agentService }}-${i}.{{ $agentService }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.agent.port }}/version"
+                echo "Waiting for ${AGENT_URL}..."
+                until curl -sf "${AGENT_URL}" >/dev/null; do
+                  sleep 2
+                done
+                i=$((i + 1))
+              done
+
+              echo "START_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+              if [ "${DURATION_SECONDS}" -gt 0 ]; then
+                /usr/local/bin/ltcoordinator -c /etc/loadtest/coordinator.json -l /tmp/config.json &
+                COORD_PID=$!
+                trap 'kill -TERM "${COORD_PID}" 2>/dev/null || true; wait "${COORD_PID}" || true' INT TERM
+                sleep "${DURATION_SECONDS}" &
+                SLEEP_PID=$!
+                wait "${SLEEP_PID}" || true
+                kill -TERM "${COORD_PID}" 2>/dev/null || true
+                wait "${COORD_PID}" || true
+              else
+                exec /usr/local/bin/ltcoordinator -c /etc/loadtest/coordinator.json -l /tmp/config.json
+              fi
+              echo "END_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          env:
+            - name: AGENT_REPLICAS
+              value: {{ $replicas | quote }}
+            - name: DURATION_SECONDS
+              value: {{ .Values.coordinator.durationSeconds | quote }}
+            - name: MM_ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.existingSecret }}
+                  key: admin-email
+            - name: MM_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentials.existingSecret }}
+                  key: admin-password
+          resources:
+            {{- toYaml .Values.coordinator.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loadtest
+              readOnly: true
+            - name: work
+              mountPath: /app/work
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}-config
+        - name: work
+          emptyDir: {}
+{{- end }}

@@ -1,0 +1,180 @@
+{{- $fullname := include "loadtest-harness.fullname" . -}}
+{{- $agentService := printf "%s-lt-agent" $fullname -}}
+{{- $replicas := int .Values.agent.replicas -}}
+{{- $usersPerPod := int .Values.agent.usersPerPod -}}
+{{- $mmNs := .Values.target.mattermostNamespace -}}
+{{- $alert := not .Values.coordinator.bounded -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-config
+  labels:
+    {{- include "loadtest-harness.labels" . | nindent 4 }}
+data:
+  config.template.json: |
+    {
+      "ConnectionConfiguration": {
+        "ServerURL": {{ .Values.target.siteURL | quote }},
+        "WebSocketURL": {{ include "loadtest-harness.websocketURL" . | quote }},
+        "AdminEmail": "",
+        "AdminPassword": ""
+      },
+      "UserControllerConfiguration": {
+        "Type": {{ .Values.agent.controllerType | quote }},
+        "RatesDistribution": [
+          { "Rate": 1.0, "Percentage": 0.05 },
+          { "Rate": 2.0, "Percentage": 0.10 },
+          { "Rate": 3.0, "Percentage": 0.15 },
+          { "Rate": 6.0, "Percentage": 0.40 },
+          { "Rate": 30.0, "Percentage": 0.30 }
+        ],
+        "ServerVersion": {{ .Values.target.serverVersion | quote }}
+      },
+      "InstanceConfiguration": {
+        "NumTeams": {{ .Values.seed.numTeams }},
+        "NumChannels": {{ .Values.seed.numChannels }},
+        "NumPosts": {{ .Values.seed.numPosts }},
+        "NumReactions": {{ .Values.seed.numReactions }},
+        "NumAdmins": {{ .Values.seed.numAdmins }},
+        "PercentReplies": 0.5,
+        "PercentRepliesInLongThreads": 0.05,
+        "PercentUrgentPosts": 0.001,
+        "PercentPublicChannels": 0.2,
+        "PercentPrivateChannels": 0.1,
+        "PercentDirectChannels": 0.6,
+        "PercentGroupChannels": 0.1
+      },
+      "UsersConfiguration": {
+        "InitialActiveUsers": 0,
+        "UsersFilePath": "",
+        "MaxActiveUsers": {{ $usersPerPod }},
+        "MaxActiveBrowserUsers": 0,
+        "AvgSessionsPerUser": {{ .Values.agent.avgSessionsPerUser }},
+        "PercentOfUsersAreAdmin": {{ .Values.agent.percentOfUsersAreAdmin }}
+      },
+      "LogSettings": {
+        "EnableConsole": true,
+        "ConsoleLevel": "INFO",
+        "ConsoleJson": false,
+        "EnableFile": false,
+        "FileLevel": "INFO",
+        "FileJson": true,
+        "FileLocation": "/tmp/ltagent.log",
+        "EnableColor": false
+      }
+    }
+  coordinator.json: |
+    {
+      "ClusterConfig": {
+        "Agents": [
+          {{- range $i := until $replicas }}
+          {
+            "Id": "lt{{ $i }}",
+            "ApiURL": "http://{{ $agentService }}-{{ $i }}.{{ $agentService }}.{{ $.Release.Namespace }}.svc.cluster.local:{{ $.Values.agent.port }}",
+            "UserOffset": {{ mul $i $usersPerPod }},
+            "UserPrefix": {{ $.Values.agent.userPrefix | quote }}
+          }{{ if lt (add $i 1) $replicas }},{{ end }}
+          {{- end }}
+        ],
+        "MaxActiveUsers": {{ .Values.coordinator.maxActiveUsers }},
+        "BrowserAgents": [],
+        "MaxActiveBrowserUsers": 0
+      },
+      "MonitorConfig": {
+        "PrometheusURL": {{ .Values.coordinator.prometheusURL | quote }},
+        "Queries": [
+          {
+            "Description": "Percentage of HTTP 5xx server errors",
+            "Legend": "Percent",
+            "Query": "(sum(rate(mattermost_api_time_count{namespace=\"{{ $mmNs }}\",status_code=~\"5..\"}[1m]))/sum(rate(mattermost_api_time_count{namespace=\"{{ $mmNs }}\"}[1m])))*100",
+            "Threshold": 0.05,
+            "MinIntervalSec": 60,
+            "Alert": {{ $alert }}
+          },
+          {
+            "Description": "Average client request duration",
+            "Legend": "Avg duration (s)",
+            "Query": "sum(rate(loadtest_http_request_time_sum{namespace=\"{{ .Release.Namespace }}\"}[1m]))/sum(rate(loadtest_http_request_time_count{namespace=\"{{ .Release.Namespace }}\"}[1m]))",
+            "Threshold": 0.1,
+            "MinIntervalSec": 60,
+            "Alert": {{ $alert }}
+          },
+          {
+            "Description": "99th percentile of client request duration",
+            "Legend": "P99 duration (s)",
+            "Query": "histogram_quantile(0.99, sum(rate(loadtest_http_request_time_bucket{namespace=\"{{ .Release.Namespace }}\"}[1m])) by (le))",
+            "Threshold": 2.0,
+            "MinIntervalSec": 60,
+            "Alert": {{ $alert }}
+          },
+          {
+            "Description": "Percentage of HTTP 5xx client errors",
+            "Legend": "Percent",
+            "Query": "(sum(rate(loadtest_http_errors_total{namespace=\"{{ .Release.Namespace }}\",status_code=~\"5..\"}[1m]))/sum(rate(loadtest_http_request_time_count{namespace=\"{{ .Release.Namespace }}\"}[1m])))*100",
+            "Threshold": 0.05,
+            "MinIntervalSec": 60,
+            "Alert": {{ $alert }}
+          },
+          {
+            "Description": "99th percentile of WebSocket post delivery latency",
+            "Legend": "P99 delivery (s)",
+            "Query": "histogram_quantile(0.99, sum(rate(loadtest_websocket_post_delivery_seconds_bucket{namespace=\"{{ .Release.Namespace }}\"}[1m])) by (le))",
+            "Threshold": 0.5,
+            "MinIntervalSec": 60,
+            "Alert": {{ $alert }}
+          },
+          {
+            "Description": "Mattermost container CPU utilization",
+            "Legend": "Cores",
+            "Query": "sum(rate(container_cpu_usage_seconds_total{namespace=\"{{ $mmNs }}\",container!=\"\",container!=\"POD\"}[2m]))",
+            "Threshold": 85,
+            "MinIntervalSec": 60,
+            "Alert": {{ $alert }}
+          }
+        ]
+      },
+      "NumUsersInc": {{ .Values.coordinator.numUsersInc }},
+      "NumUsersDec": {{ .Values.coordinator.numUsersDec }},
+      "RestTimeSec": {{ .Values.coordinator.restTimeSec }},
+      "LogSettings": {
+        "EnableConsole": true,
+        "ConsoleLevel": "INFO",
+        "ConsoleJson": false,
+        "EnableFile": false,
+        "FileLevel": "INFO",
+        "FileJson": true,
+        "FileLocation": "/tmp/ltcoordinator.log",
+        "EnableColor": false
+      }
+    }
+  deployer-report-k8s.json: |
+    {
+      "Report": {
+        "GraphQueries": [
+          {
+            "Name": "WS Active Connections (Client)",
+            "Query": "sum(loadtest_websocket_connections_total{namespace=\"{{ .Release.Namespace }}\"})"
+          },
+          {
+            "Name": "WS Reconnects/s (Client)",
+            "Query": "sum(rate(loadtest_websocket_reconnects_total{namespace=\"{{ .Release.Namespace }}\"}[1m])) by (reason)"
+          },
+          {
+            "Name": "WS Post Delivery P99 (s)",
+            "Query": "histogram_quantile(0.99, sum(rate(loadtest_websocket_post_delivery_seconds_bucket{namespace=\"{{ .Release.Namespace }}\"}[1m])) by (le))"
+          },
+          {
+            "Name": "Mattermost Pod CPU (cores)",
+            "Query": "sum(rate(container_cpu_usage_seconds_total{namespace=\"{{ $mmNs }}\",container!=\"\",container!=\"POD\"}[1m])) by (pod)"
+          },
+          {
+            "Name": "Mattermost Pod Working Set Memory (bytes)",
+            "Query": "sum(container_memory_working_set_bytes{namespace=\"{{ $mmNs }}\",container!=\"\",container!=\"POD\"}) by (pod)"
+          },
+          {
+            "Name": "DB Master Connections",
+            "Query": "sum(mattermost_db_master_connections_total{namespace=\"{{ $mmNs }}\"})"
+          }
+        ]
+      }
+    }
