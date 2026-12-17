@@ -537,6 +537,8 @@ The user name that will be used when creating a sysadmin user during the deploym
 
 The password that will be used when creating a sysadmin user during the deployment process.
 
+You must change it from the sample value `Sys@dmin-sample1`: deploying app nodes fails while it is still set to it.
+
 ## LoadTestDownloadURL
 
 *string*

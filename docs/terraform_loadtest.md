@@ -32,6 +32,8 @@ cp config/deployer.sample.json config/deployer.json
 
 Detailed documentation for the deployer's config can be found [here](config/deployer.md). At least, make sure to set the `SSHPublicKey` to the path of your public key, `MattermostLicenseFile` to the path of an enterprise license, and the `ClusterName` to a unique value within your AWS account. 
 
+You must also set `AdminPassword` to a password of your own. With the default settings the deployed servers are reachable from the internet, and anyone who logs in as a system admin can install a plugin and run code on them. `ltctl deployment create` refuses to deploy app nodes while `AdminPassword` is still the sample value `Sys@dmin-sample1`. The Grafana admin password is generated randomly on every deployment; `ltctl deployment info` prints it.
+
 ## Deployment
 
 ### Setup ssh-agent
