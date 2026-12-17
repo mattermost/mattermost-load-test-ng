@@ -120,6 +120,12 @@ func (t *Terraform) PersistGeneratedValues() error {
 
 // Create creates a new load test environment.
 func (t *Terraform) Create(extAgent *ssh.ExtAgent, initData bool) error {
+	if t.config.AppInstanceCount > 0 {
+		if err := t.config.ValidateAdminPassword(); err != nil {
+			return err
+		}
+	}
+
 	if err := t.preFlightCheck(); err != nil {
 		return err
 	}

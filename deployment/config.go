@@ -23,6 +23,10 @@ import (
 
 var esDomainNameRe = regexp.MustCompile(`^[a-z][a-z0-9\-]{2,27}$`)
 
+// SampleAdminPassword is the publicly known sysadmin password shipped in the
+// sample configuration files.
+const SampleAdminPassword = "Sys@dmin-sample1"
+
 // Config contains the necessary data
 // to deploy and provision a load test environment.
 type Config struct {
@@ -527,6 +531,15 @@ func (c *Config) IsValid() error {
 		return err
 	}
 
+	return nil
+}
+
+// ValidateAdminPassword returns an error if AdminPassword is the sample
+// password, since anyone who knows it can take over the deployed servers.
+func (c *Config) ValidateAdminPassword() error {
+	if c.AdminPassword == SampleAdminPassword {
+		return fmt.Errorf("AdminPassword is set to the sample password %q: set AdminPassword in the deployer config to a password of your own before deploying", SampleAdminPassword)
+	}
 	return nil
 }
 
