@@ -28,35 +28,34 @@ const (
 	probabilityAttachFileToPost = 0.02
 )
 
-// getActionList builds the list of actions of the controller out of the core
-// actions in the registry and their registered weights, and the actions of the
-// plugins enabled in the controller.
+// getActionList builds the list of actions of the controller out of the actions
+// in the registry and their registered weights.
+//
+// Actions of plugins are only part of the list if the plugin is enabled in the
+// controller, and weigh what the plugin says.
 func getActionList(c *SimulController) []userAction {
 	registered := sim.Actions()
 
 	actions := make([]userAction, 0, len(registered))
 	for _, wa := range registered {
+		weight := float64(wa.Weight)
+		if isAdaptedAction(wa.Name) {
+			pa, ok := c.pluginActions[wa.Name]
+			if !ok {
+				continue
+			}
+			weight = pa.frequency
+		}
+
 		action := wa.Action
 		actions = append(actions, userAction{
 			name: action.Name,
 			run: func(u user.User) control.UserActionResponse {
 				return toResponse(action.Run(c.ctx, u))
 			},
-			frequency:        float64(wa.Weight),
+			frequency:        weight,
 			minServerVersion: action.MinServerVersion,
 		})
-	}
-
-	// Include the actions from registered plugins
-	for _, plugin := range c.plugins {
-		for _, action := range plugin.Actions() {
-			actions = append(actions, userAction{
-				name:             plugin.PluginId() + "." + action.Name,
-				run:              action.Run,
-				frequency:        action.Frequency,
-				minServerVersion: plugin.MinServerVersion(),
-			})
-		}
 	}
 
 	return actions
@@ -87,7 +86,8 @@ type SimulController struct {
 	wg                 *sync.WaitGroup // to keep the track of every goroutine created by the controller
 	serverVersion      semver.Version  // stores the current server version
 	plugins            []plugins.SimulController
-	ctx                context.Context // context actions are run with, it carries the controller
+	pluginActions      map[string]pluginAction // actions provided by the enabled plugins, by registered name
+	ctx                context.Context         // context actions are run with, it carries the controller
 }
 
 // New creates and initializes a new SimulController with given parameters.
@@ -128,6 +128,8 @@ func New(id int, user user.User, config *Config, status chan<- control.UserStatu
 	})
 
 	controller.ctx = withController(context.Background(), controller)
+	registerPluginActions(controller.plugins)
+	controller.pluginActions = collectPluginActions(controller.plugins)
 
 	controller.actionList = getActionList(controller)
 	controller.actionMap = getActionMap(controller.actionList)

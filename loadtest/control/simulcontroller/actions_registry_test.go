@@ -65,9 +65,16 @@ func TestActionListFromTheRegisteredWeights(t *testing.T) {
 		}
 	}
 
-	// The registry and the list of the controller have the same actions.
+	// The registry and the list of the controller have the same actions,
+	// except for the ones of plugins that are not enabled.
 	for _, a := range sim.Actions() {
-		require.Contains(t, frequencies, a.Name)
+		_, inList := frequencies[a.Name]
+		switch {
+		case a.Prefix() == corePrefix:
+			require.True(t, inList, a.Name)
+		case !isAdaptedAction(a.Name):
+			require.True(t, inList, a.Name)
+		}
 	}
 }
 
