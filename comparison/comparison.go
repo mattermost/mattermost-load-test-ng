@@ -4,11 +4,13 @@
 package comparison
 
 import (
+	"context"
 	"fmt"
 	"sort"
 
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
+	"github.com/mattermost/mattermost-load-test-ng/deployment/export"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform/ssh"
 
@@ -105,6 +107,21 @@ func (c *Comparison) Run() (Output, error) {
 					res.LoadTests[i] = LoadTestResult{Failed: true}
 					return err
 				}
+				if err := t.LabelLastRun(fmt.Sprintf("lt%d-%s", ltID, buildCfg.Label)); err != nil {
+					mlog.Warn("unable to label the load-test run", mlog.Err(err))
+				}
+				// Keep a summary of the Mattermost data of this run: the
+				// database is reset before the next one.
+				if es := dpConfig.config.ExportSettings; es.HasDestination() {
+					if err := export.RunSummary(context.Background(), t, export.Options{
+						DeploymentID: dpID,
+						OutputDir:    es.OutputDir,
+						S3Bucket:     es.S3Bucket,
+						S3Prefix:     es.S3Prefix,
+					}); err != nil {
+						mlog.Warn("unable to export the Mattermost summary of the load-test run", mlog.Err(err))
+					}
+				}
 				res.LoadTests[i] = LoadTestResult{
 					loadTestID: ltID,
 					Label:      buildCfg.Label,
@@ -141,8 +158,18 @@ func (c *Comparison) Run() (Output, error) {
 }
 
 // Destroy destroys all resources associated with the deployments for the
-// current automated load-test comparisons.
-func (c *Comparison) Destroy(maintainMetrics bool) error {
+// current automated load-test comparisons. Unless skipExport is set, each
+// deployment's results are exported first, as configured by ExportSettings.
+func (c *Comparison) Destroy(maintainMetrics, skipExport bool) error {
+	if !skipExport {
+		err := c.deploymentAction(func(t *terraform.Terraform, id string, _ *deploymentConfig) error {
+			return export.BeforeDestroy(context.Background(), t, id)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	if maintainMetrics {
 		for _, dp := range c.deployments {
 			dp.config.MarkForDestroyAllButMetrics()
@@ -173,4 +200,14 @@ func (c *Comparison) GetDeploymentIds() []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// DeploymentConfig returns the deployer config of one of the comparison's
+// deployments.
+func (c *Comparison) DeploymentConfig(id string) (deployment.Config, bool) {
+	dp, ok := c.deployments[id]
+	if !ok {
+		return deployment.Config{}, false
+	}
+	return dp.config, true
 }

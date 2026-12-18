@@ -32,6 +32,7 @@ AppAttachIAMProfile = ''
 # Metrics instance configuration
 EnableMetricsInstance = true
 MetricsInstanceType = 't3.xlarge'
+EnableEC2DetailedMonitoring = true
 
 # Cluster configuration
 ClusterName = 'loadtest'
@@ -178,11 +179,20 @@ EngineVersion = '7.1'
 ClusterIdentifier = ''
 DBParameters = []
 EnablePerformanceInsights = true
+EnhancedMonitoringInterval = 5
+ExportPostgresLogsToCloudWatch = true
+CloudWatchLogsRetentionDays = 30
 InstanceCount = 1
 InstanceEngine = 'aurora-postgresql'
 InstanceType = 'db.r6g.large'
 Password = 'mostest80098bigpass_'
 UserName = 'mmuser'
+
+[ExportSettings]
+OutputDir = ''
+S3Bucket = ''
+S3Prefix = 'loadtest-exports'
+ExportOnDestroy = 'best-effort'
 
 [CustomTags]
 

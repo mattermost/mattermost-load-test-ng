@@ -96,7 +96,15 @@ type PyroscopeConfig struct {
 	SelfProfiling struct {
 		DisablePush bool `yaml:"disable_push"`
 	} `yaml:"self_profiling"`
+	PyroscopeDB struct {
+		DataPath string `yaml:"data_path"`
+	} `yaml:"pyroscopedb"`
 }
+
+// PyroscopeDataDir is the directory where Pyroscope stores its data on the
+// metrics instance. It matches the WorkingDirectory of the packaged systemd unit,
+// but is set explicitly so that exports do not depend on packaging defaults.
+const PyroscopeDataDir = "/var/lib/pyroscope"
 
 func (c PyroscopeConfig) marshal() ([]byte, error) {
 	return yaml.Marshal(c)
@@ -107,5 +115,6 @@ func NewPyroscopeConfig() PyroscopeConfig {
 	c.Server.HTTPListenPort = 4040
 	c.SelfProfiling.DisablePush = true
 	c.Limits.MaxQueryLookback, _ = model.ParseDuration("30d")
+	c.PyroscopeDB.DataPath = PyroscopeDataDir + "/data"
 	return c
 }

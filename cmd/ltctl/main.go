@@ -12,6 +12,7 @@ import (
 
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
+	"github.com/mattermost/mattermost-load-test-ng/deployment/export"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform"
 	"github.com/mattermost/mattermost-load-test-ng/deployment/terraform/ssh"
 	"github.com/mattermost/mattermost-load-test-ng/logger"
@@ -49,7 +50,26 @@ func RunCreateCmdF(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func destroyAllButMetrics(config deployment.Config) error {
+// exportBeforeDestroy runs the export configured by ExportSettings. The first
+// Ctrl-C cancels it cleanly (restarting the metrics services); the handler is
+// removed before the destroy itself.
+func exportBeforeDestroy(t *terraform.Terraform) error {
+	ctx, stop := signalContext()
+	defer stop()
+	return export.BeforeDestroy(ctx, t, "")
+}
+
+func destroyAllButMetrics(config deployment.Config, skipExport bool) error {
+	if !skipExport {
+		t, err := terraform.New("", config)
+		if err != nil {
+			return fmt.Errorf("failed to create terraform engine: %w", err)
+		}
+		if err := exportBeforeDestroy(t); err != nil {
+			return err
+		}
+	}
+
 	// Override all created resources so we destroy everything but the metrics
 	// instance.
 	config.MarkForDestroyAllButMetrics()
@@ -78,13 +98,24 @@ func RunDestroyCmdF(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed getting the --do-not-destroy-metrics-instance flag: %w", err)
 	}
 
+	skipExport, err := cmd.Flags().GetBool("skip-export")
+	if err != nil {
+		return fmt.Errorf("failed getting the --skip-export flag: %w", err)
+	}
+
 	if maintainMetrics {
-		return destroyAllButMetrics(config)
+		return destroyAllButMetrics(config, skipExport)
 	}
 
 	t, err := terraform.New("", config)
 	if err != nil {
 		return fmt.Errorf("failed to create terraform engine: %w", err)
+	}
+
+	if !skipExport {
+		if err := exportBeforeDestroy(t); err != nil {
+			return err
+		}
 	}
 
 	return t.Destroy()
@@ -343,6 +374,7 @@ func main() {
 		RunE:    RunDestroyCmdF,
 	}
 	destroyCmd.Flags().Bool("do-not-destroy-metrics-instance", false, "Destroy everything but the metrics instance, so you can still analyze already stored data.")
+	destroyCmd.Flags().Bool("skip-export", false, "Do not export the load-test results before destroying, even if ExportSettings.ExportOnDestroy is set.")
 	deploymentCommands = append(deploymentCommands, destroyCmd)
 
 	deploymentCmd.AddCommand(deploymentCommands...)
@@ -490,6 +522,8 @@ func main() {
 	}
 	rootCmd.AddCommand(collectCmd)
 
+	rootCmd.AddCommand(resultsCommand())
+
 	reportCmd := &cobra.Command{
 		Use:   "report",
 		Short: "Get or compare reports from load-tests",
@@ -549,6 +583,7 @@ func main() {
 		RunE:    DestroyComparisonCmdF,
 	}
 	destroyComparisonCmd.Flags().Bool("do-not-destroy-metrics-instance", false, "Destroy everything but the metrics instance, so you can still analyze already stored data.")
+	destroyComparisonCmd.Flags().Bool("skip-export", false, "Do not export the load-test results before destroying, even if ExportSettings.ExportOnDestroy is set.")
 
 	comparisonCmd.AddCommand(runComparisonCmd, destroyComparisonCmd, collectComparisonCmd)
 	rootCmd.AddCommand(comparisonCmd)

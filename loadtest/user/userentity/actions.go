@@ -463,6 +463,76 @@ func (ue *UserEntity) GetPinnedPosts(channelId string) (*model.PostList, error) 
 	return postList, nil
 }
 
+// GetFlaggedPosts fetches and returns the posts saved (flagged) by the user.
+func (ue *UserEntity) GetFlaggedPosts(page, perPage int) (*model.PostList, error) {
+	user, err := ue.getUserFromStore()
+	if err != nil {
+		return nil, err
+	}
+	postList, _, err := ue.client.GetFlaggedPostsForUser(context.Background(), user.Id, page, perPage)
+	if err != nil {
+		return nil, err
+	}
+	return postList, nil
+}
+
+// PinPost pins the given post. If the post is in the store, it is updated.
+func (ue *UserEntity) PinPost(postId string) error {
+	if _, err := ue.client.PinPost(context.Background(), postId); err != nil {
+		return err
+	}
+	post, err := ue.store.Post(postId)
+	if err != nil {
+		// The post is not in the store (it was evicted or never stored):
+		// there is nothing to update.
+		return nil
+	}
+	post.IsPinned = true
+	return ue.store.SetPost(post)
+}
+
+// SetPostUnread marks the channel of the given post as unread from that post.
+func (ue *UserEntity) SetPostUnread(postId string, collapsedThreads bool) error {
+	user, err := ue.getUserFromStore()
+	if err != nil {
+		return err
+	}
+	_, err = ue.client.SetPostUnread(context.Background(), user.Id, postId, collapsedThreads)
+	return err
+}
+
+// UpdateChannelNotifyProps updates the notify props of the user's membership in
+// the given channel. It sends the ids together with the props and merges them
+// into the stored member on success.
+func (ue *UserEntity) UpdateChannelNotifyProps(channelId string, props map[string]string) error {
+	user, err := ue.getUserFromStore()
+	if err != nil {
+		return err
+	}
+
+	body := map[string]string{"user_id": user.Id, "channel_id": channelId}
+	for k, v := range props {
+		body[k] = v
+	}
+	if _, err := ue.client.UpdateChannelNotifyProps(context.Background(), channelId, user.Id, body); err != nil {
+		return err
+	}
+
+	member, err := ue.store.ChannelMember(channelId, user.Id)
+	if err != nil || member.ChannelId == "" {
+		return err
+	}
+	merged := make(model.StringMap, len(member.NotifyProps)+len(props))
+	for k, v := range member.NotifyProps {
+		merged[k] = v
+	}
+	for k, v := range props {
+		merged[k] = v
+	}
+	member.NotifyProps = merged
+	return ue.store.SetChannelMember(channelId, &member)
+}
+
 // GetPostsAroundLastUnread fetches and stores the posts made around last
 // unread in a given channelId. It returns a list of posts ids.
 func (ue *UserEntity) GetPostsAroundLastUnread(channelId string, limitBefore, limitAfter int, collapsedThreads bool) ([]string, error) {
