@@ -26,6 +26,8 @@ type UserEntityMetrics struct {
 	WebSocketConnIDReset       prometheus.Counter
 	WebSocketReconnectDuration prometheus.Histogram
 	WebSocketPostDelivery      prometheus.Histogram
+	WebSocketFastReconnects    prometheus.Counter
+	WebSocketReconnectResync   *prometheus.CounterVec
 }
 
 type Metrics struct {
@@ -113,6 +115,23 @@ func NewMetrics() *Metrics {
 		Buckets:   []float64{0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 	})
 	m.registry.MustRegister(m.ueMetrics.WebSocketPostDelivery)
+
+	m.ueMetrics.WebSocketFastReconnects = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "fast_reconnects_total",
+		Help:      "The total number of WebSocket reconnects using the 1001 GoingAway fast-reconnect path.",
+	})
+	m.registry.MustRegister(m.ueMetrics.WebSocketFastReconnects)
+
+	m.ueMetrics.WebSocketReconnectResync = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Namespace: metricsNamespace,
+		Subsystem: metricsSubSystemWS,
+		Name:      "reconnect_resync_total",
+		Help:      "The total number of WebSocket reconnects that executed or skipped REST state resync.",
+	},
+		[]string{"skipped"})
+	m.registry.MustRegister(m.ueMetrics.WebSocketReconnectResync)
 
 	return &m
 }

@@ -53,6 +53,20 @@ func (ue *UserEntity) observeWebSocketPostDelivery(elapsed float64) {
 	}
 }
 
+func (ue *UserEntity) incWebSocketFastReconnects() {
+	if ue.metrics != nil && ue.metrics.WebSocketFastReconnects != nil {
+		ue.metrics.WebSocketFastReconnects.Inc()
+	}
+}
+
+func (ue *UserEntity) incWebSocketReconnectResync(skipped bool) {
+	if ue.metrics != nil && ue.metrics.WebSocketReconnectResync != nil {
+		ue.metrics.WebSocketReconnectResync.With(prometheus.Labels{
+			"skipped": strconv.FormatBool(skipped),
+		}).Inc()
+	}
+}
+
 func (ue *UserEntity) incHTTPErrors(path, method string, status int) {
 	if ue.metrics != nil {
 		ue.metrics.HTTPErrors.With(prometheus.Labels{

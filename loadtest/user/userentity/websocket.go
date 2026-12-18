@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore"
@@ -33,6 +35,22 @@ const (
 
 	wsEventReconnectAdvisory = "reconnect_advisory"
 )
+
+func envBoolDefault(key string, def bool) bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	if v == "" {
+		return def
+	}
+	return v != "false" && v != "0" && v != "no"
+}
+
+func wsFastReconnect1001Enabled() bool {
+	return envBoolDefault("WS_FAST_RECONNECT_1001", true)
+}
+
+func wsSkipLosslessResyncEnabled() bool {
+	return envBoolDefault("WS_SKIP_LOSSLESS_RESYNC", true)
+}
 
 var (
 	errSeqMismatch       = errors.New("mismatch in server sequence number")
@@ -137,12 +155,26 @@ func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 		}
 
 		if ue.wsAwaitingReconnectHello {
-			shouldResync := isNewConn || connIDChanged || ue.wsMissedMessagesOnReconnect
+			shouldResync := !wsSkipLosslessResyncEnabled() || isNewConn || connIDChanged || ue.wsMissedMessagesOnReconnect
 			ue.wsAwaitingReconnectHello = false
 			ue.wsMissedMessagesOnReconnect = false
 			if shouldResync {
+				ue.incWebSocketReconnectResync(false)
 				ue.triggerResync()
+			} else {
+				ue.incWebSocketReconnectResync(true)
 			}
+		}
+	} else if ue.wsAwaitingReconnectHello {
+		// On Mattermost server, lossless resume (sequence > 0 & preserved connection_id)
+		// delivers subsequent events without re-sending hello.
+		ue.wsAwaitingReconnectHello = false
+		if ue.wsMissedMessagesOnReconnect || !wsSkipLosslessResyncEnabled() {
+			ue.wsMissedMessagesOnReconnect = false
+			ue.incWebSocketReconnectResync(false)
+			ue.triggerResync()
+		} else {
+			ue.incWebSocketReconnectResync(true)
 		}
 	}
 
@@ -265,6 +297,12 @@ start:
 		if !disconnectedAt.IsZero() {
 			ue.observeWebSocketReconnectDuration(time.Since(disconnectedAt).Seconds())
 			disconnectedAt = time.Time{}
+			if !wsSkipLosslessResyncEnabled() && ue.wsAwaitingReconnectHello {
+				ue.wsAwaitingReconnectHello = false
+				ue.wsMissedMessagesOnReconnect = false
+				ue.incWebSocketReconnectResync(false)
+				ue.triggerResync()
+			}
 		}
 		connectionFailCount = 0
 
@@ -278,9 +316,9 @@ start:
 					chanClosed = true
 					break
 				}
-				if ev.EventType() == model.WebsocketEventHello {
-					fastRetryUsed = false
-				}
+				// Any received event (hello on new/reset conn, or regular event on lossless resume)
+				// confirms the connection is healthy and re-arms the single 1001 fast retry.
+				fastRetryUsed = false
 				if err := ue.wsEventHandler(ev); err != nil {
 					if errors.Is(err, errSeqMismatch) {
 						ue.incWebSocketReconnects(wsReconnectReasonSeqMismatch)
@@ -356,8 +394,9 @@ start:
 		disconnectedAt = time.Now()
 
 		var waitTime time.Duration
-		if client.CloseCode() == websocket.CloseGoingAway && !fastRetryUsed {
+		if wsFastReconnect1001Enabled() && client.CloseCode() == websocket.CloseGoingAway && !fastRetryUsed {
 			fastRetryUsed = true
+			ue.incWebSocketFastReconnects()
 			waitTime = fastReconnectDelay()
 		} else {
 			connectionFailCount++
