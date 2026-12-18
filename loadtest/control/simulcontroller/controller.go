@@ -4,6 +4,7 @@
 package simulcontroller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/plugins"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/sim"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/user"
 	"github.com/mattermost/mattermost/server/public/shared/mlog"
 	"github.com/wiggin77/merror"
@@ -26,361 +28,34 @@ const (
 	probabilityAttachFileToPost = 0.02
 )
 
+// getActionList builds the list of actions of the controller out of the actions
+// in the registry and their registered weights.
+//
+// Actions of plugins are only part of the list if the plugin is enabled in the
+// controller, and weigh what the plugin says.
 func getActionList(c *SimulController) []userAction {
-	actions := []userAction{
-		{
-			name:             "SwitchChannel",
-			run:              c.switchChannel,
-			frequency:        6.5219,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "SwitchTeam",
-			run:              c.switchTeam,
-			frequency:        0.0001,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "ScrollChannel",
-			run:              c.scrollChannel,
-			frequency:        1.9873,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "OpenDirectOrGroupChannel",
-			run:              openDirectOrGroupChannel,
-			frequency:        0.9843,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "UnreadCheck",
-			run:              unreadCheck,
-			frequency:        1,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "CreatePost",
-			run:              c.createPost,
-			frequency:        1,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "JoinChannel",
-			run:              c.joinChannel,
-			frequency:        0.0049,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "SearchChannels",
-			run:              c.searchChannels,
-			frequency:        0.0150,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "AddReaction",
-			run:              c.addReaction,
-			frequency:        0.1306,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "FullReload",
-			run:              c.fullReload,
-			frequency:        0.0008,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "CreateDirectChannel",
-			run:              c.createDirectChannel,
-			frequency:        0.0055,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "LogoutLogin",
-			run:              c.logoutLogin,
-			frequency:        0.0006,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "SearchUsers",
-			run:              searchUsers,
-			frequency:        0.0320,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "SearchPosts",
-			run:              searchPosts,
-			frequency:        0.0218,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "SearchPostsAllTeams",
-			run:              searchPostsAllTeams,
-			frequency:        0.0109,
-			minServerVersion: semver.MustParse("10.7.0"),
-		},
-		{
-			name:             "CreatePostReminder",
-			run:              c.createPostReminder,
-			frequency:        0.0005,
-			minServerVersion: control.MinSupportedVersion, // 7.3.0
-		},
-		{
-			name:             "EditPost",
-			run:              editPost,
-			frequency:        0.0400,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "DeletePost",
-			run:              deletePost,
-			frequency:        0.0049,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "UpdateCustomStatus",
-			run:              c.updateCustomStatus,
-			frequency:        0.0028,
-			minServerVersion: control.MinSupportedVersion, // 5.33.0
-		},
-		{
-			name:             "RemoveCustomStatus",
-			run:              c.removeCustomStatus,
-			frequency:        0.0026,
-			minServerVersion: control.MinSupportedVersion, // 5.33.0
-		},
-		{
-			name:             "CreateSidebarCategory",
-			run:              c.createSidebarCategory,
-			frequency:        0.0001,
-			minServerVersion: control.MinSupportedVersion, // 5.26.0
-		},
-		{
-			name:             "UpdateSidebarCategory",
-			run:              c.updateSidebarCategory,
-			frequency:        0.0040,
-			minServerVersion: control.MinSupportedVersion, // 5.26.0
-		},
-		{
-			name:             "UpdateCustomAttribute",
-			run:              c.updateCustomAttribute,
-			frequency:        0.0040,
-			minServerVersion: semver.MustParse("10.9.0"),
-		},
-		{
-			name:             "SearchGroupChannels",
-			run:              searchGroupChannels,
-			frequency:        0.0204,
-			minServerVersion: control.MinSupportedVersion, // 5.14.0
-		},
-		{
-			name:             "CreateGroupChannel",
-			run:              c.createGroupChannel,
-			frequency:        0.0029,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "CreatePrivateChannel",
-			run:              createPrivateChannel,
-			frequency:        0.0002,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "CreatePublicChannel",
-			run:              createPublicChannel,
-			frequency:        0.0001,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "ViewGlobalThreads",
-			run:              c.viewGlobalThreads,
-			frequency:        0.6023,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "FollowThread",
-			run:              c.followThread,
-			frequency:        0.0005,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "UnfollowThread",
-			run:              c.unfollowThread,
-			frequency:        0.0050,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "ViewThread",
-			run:              c.viewThread,
-			frequency:        0.2841,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "MarkAllThreadsInTeamAsRead",
-			run:              c.markAllThreadsInTeamAsRead,
-			frequency:        0.0001,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "UpdateThreadRead",
-			run:              c.updateThreadRead,
-			frequency:        0.3236,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "CreateAckPost",
-			run:              control.CreateAckPost,
-			frequency:        0.0001,
-			minServerVersion: semver.MustParse("8.0.0"),
-		},
-		{
-			name:             "AckToPost",
-			run:              control.AckToPost,
-			frequency:        0.0001,
-			minServerVersion: semver.MustParse("8.0.0"),
-		},
-		{
-			name:             "CreatePersistentNotificationPost",
-			run:              control.CreatePersistentNotificationPost,
-			frequency:        0.0001,
-			minServerVersion: semver.MustParse("8.0.0"),
-		},
-		{
-			name:             "ClickUserProfile",
-			run:              c.openUserProfile,
-			frequency:        0.03,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "ClickPermalink",
-			run:              c.openPermalink,
-			frequency:        0.3,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "ReconnectWebSocket",
-			run:              c.reconnectWebSocket,
-			frequency:        0.144,
-			minServerVersion: control.MinSupportedVersion, // 5.37.0
-		},
-		{
-			name:             "GenerateUserReport",
-			run:              c.generateUserReport,
-			frequency:        0.0001,
-			minServerVersion: semver.MustParse("8.0.0"),
-		},
-		{
-			name:             "UpsertDraft",
-			run:              c.upsertDraft,
-			frequency:        0.504,
-			minServerVersion: control.MinSupportedVersion, // 7.7.0
-		},
-		{
-			name:             "GetDrafts",
-			run:              c.getDrafts,
-			frequency:        0.037,
-			minServerVersion: control.MinSupportedVersion, // 7.7.0
-		},
-		{
-			name:             "DeleteDraft",
-			run:              c.deleteDraft,
-			frequency:        1.41,
-			minServerVersion: control.MinSupportedVersion, // 7.7.0
-		},
-		{
-			name:             "AddChannelBookmark",
-			run:              c.addChannelBookmark,
-			frequency:        0.0003, // https://mattermost.atlassian.net/browse/MM-61131
-			minServerVersion: semver.MustParse("10.0.0"),
-		},
-		{
-			name:             "UpdateOrAddChannelBookark",
-			run:              c.updateBookmark,
-			frequency:        0.0002, // https://mattermost.atlassian.net/browse/MM-61131
-			minServerVersion: semver.MustParse("10.0.0"),
-		},
-		{
-			name:             "UpdateChannelBookarkSortOrder",
-			run:              c.updateBookmarksSortOrder,
-			frequency:        0.0002, // https://mattermost.atlassian.net/browse/MM-61131
-			minServerVersion: semver.MustParse("10.0.0"),
-		},
-		{
-			name:             "DeleteChannelBookark",
-			run:              c.deleteBookmark,
-			frequency:        0.0001, // https://mattermost.atlassian.net/browse/MM-61131
-			minServerVersion: semver.MustParse("10.0.0"),
-		},
-		{
-			name:             "CreateScheduledPost",
-			run:              c.createScheduledPost,
-			frequency:        0.001,
-			minServerVersion: semver.MustParse("10.3.0"),
-		},
-		{
-			name:             "UpdateScheduledPost",
-			run:              c.updateScheduledPost,
-			frequency:        0.001,
-			minServerVersion: semver.MustParse("10.3.0"),
-		},
-		{
-			name:             "DeleteScheduledPost",
-			run:              c.deleteScheduledPost,
-			frequency:        0.001,
-			minServerVersion: semver.MustParse("10.3.0"),
-		},
-		{
-			name:             "SendScheduledPost",
-			run:              c.sendScheduledPostNow,
-			frequency:        0.001,
-			minServerVersion: semver.MustParse("10.3.0"),
-		},
-		{
-			name:             "ViewPinnedPosts",
-			run:              viewPinnedPosts,
-			frequency:        0.0022,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "ViewSavedPosts",
-			run:              viewSavedPosts,
-			frequency:        0.019,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "PinPost",
-			run:              pinPost,
-			frequency:        0.0003,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "MarkPostUnread",
-			run:              markPostUnread,
-			frequency:        0.013,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "ToggleChannelMute",
-			run:              toggleChannelMute,
-			frequency:        0.00025,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		// All actions are required to contain a valid minServerVersion:
-		//   - If the action is present in server versions equal or older than
-		//     control.MinSupportedVersion, use control.MinSupportedVersion.
-		//   - If the action is not released in any stable version of the
-		//     server, use control.UnreleasedVersion
-	}
+	registered := sim.Actions()
 
-	// Include the actions from registered plugins
-	for _, plugin := range c.plugins {
-		for _, action := range plugin.Actions() {
-			actions = append(actions, userAction{
-				name:             plugin.PluginId() + "." + action.Name,
-				run:              action.Run,
-				frequency:        action.Frequency,
-				minServerVersion: plugin.MinServerVersion(),
-			})
+	actions := make([]userAction, 0, len(registered))
+	for _, wa := range registered {
+		weight := float64(wa.Weight)
+		if isAdaptedAction(wa.Name) {
+			pa, ok := c.pluginActions[wa.Name]
+			if !ok {
+				continue
+			}
+			weight = pa.frequency
 		}
+
+		action := wa.Action
+		actions = append(actions, userAction{
+			name: action.Name,
+			run: func(u user.User) control.UserActionResponse {
+				return toResponse(action.Run(c.ctx, u))
+			},
+			frequency:        weight,
+			minServerVersion: action.MinServerVersion,
+		})
 	}
 
 	return actions
@@ -411,6 +86,8 @@ type SimulController struct {
 	wg                 *sync.WaitGroup // to keep the track of every goroutine created by the controller
 	serverVersion      semver.Version  // stores the current server version
 	plugins            []plugins.SimulController
+	pluginActions      map[string]pluginAction // actions provided by the enabled plugins, by registered name
+	ctx                context.Context         // context actions are run with, it carries the controller
 }
 
 // New creates and initializes a new SimulController with given parameters.
@@ -449,6 +126,10 @@ func New(id int, user user.User, config *Config, status chan<- control.UserStatu
 			controller.plugins = append(controller.plugins, s)
 		}
 	})
+
+	controller.ctx = withController(context.Background(), controller)
+	registerPluginActions(controller.plugins)
+	controller.pluginActions = collectPluginActions(controller.plugins)
 
 	controller.actionList = getActionList(controller)
 	controller.actionMap = getActionMap(controller.actionList)
@@ -625,6 +306,11 @@ func (c *SimulController) InjectAction(actionID string) error {
 		}
 	default:
 		action, ok = c.actionMap[actionID]
+		if !ok {
+			// Actions used to be named without a prefix: keep accepting the
+			// old names of the core actions.
+			action, ok = c.actionMap[corePrefix+sim.PrefixSeparator+actionID]
+		}
 		if !ok {
 			mlog.Debug("Could not inject action for SimulController", mlog.String("action", actionID))
 			return nil

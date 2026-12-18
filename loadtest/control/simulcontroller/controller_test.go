@@ -42,6 +42,12 @@ func newController(t *testing.T) (*SimulController, chan control.UserStatus) {
 	require.NoError(t, err)
 	require.NotNil(t, config)
 
+	return newControllerWithConfig(t, config)
+}
+
+func newControllerWithConfig(t *testing.T, config *Config) (*SimulController, chan control.UserStatus) {
+	t.Helper()
+
 	store, err := memstore.New(nil)
 	require.NotNil(t, store)
 	require.NoError(t, err)
@@ -120,7 +126,8 @@ func TestRunStop(t *testing.T) {
 func TestGetActionList(t *testing.T) {
 	c, statusChan := newController(t)
 	close(statusChan) // not used
-	for _, action := range getActionList(c) {
+	actions := getActionList(c)
+	for _, action := range actions {
 		require.NotZero(t, action.minServerVersion, "All actions must have minServerVersion set")
 	}
 }
@@ -148,8 +155,8 @@ func TestAgentsActionsInActionMapWhenEnabled(t *testing.T) {
 	}
 	require.Contains(t, ids, "mattermost-ai", "sample config should enable mattermost-ai among other plugins")
 
-	const chAction = "mattermost-ai.AskAgentChannelMention"
-	const dmAction = "mattermost-ai.AskAgentDM"
+	const chAction = "mattermost-ai:AskAgentChannelMention"
+	const dmAction = "mattermost-ai:AskAgentDM"
 	ch, okCH := c.actionMap[chAction]
 	require.True(t, okCH, "prefixed Agents channel action should appear in actionMap")
 	require.InDelta(t, 0.001, ch.frequency, 1e-9)

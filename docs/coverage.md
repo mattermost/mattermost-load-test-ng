@@ -79,13 +79,13 @@ Add/extend required `SimulController` actions.
 
 Most of the existing actions that can serve as good examples can be found in [`loadtest/control/simulcontroller/actions.go`](https://github.com/mattermost/mattermost-load-test-ng/blob/master/loadtest/control/simulcontroller/actions.go).
 
-If a new action is implemented make sure to add it to the [list of executed actions](https://github.com/mattermost/mattermost-load-test-ng/blob/c76063def0b36d61c0467e18357cf4cca969fe8a/loadtest/control/simulcontroller/controller.go#L106).
+If a new action is implemented make sure to register it in the `init` function of [`loadtest/control/simulcontroller/actions_registry.go`](https://github.com/mattermost/mattermost-load-test-ng/blob/master/loadtest/control/simulcontroller/actions_registry.go), using `registerCoreMethod` (for methods of `SimulController`) or `registerCoreFunc` (for plain functions). Core actions are registered with the `core.` prefix added to their name.
 
-The value chosen for the `frequency` field should be the result of an informed decision based on data from the Mattermost Community server. Check [this tutorial](coverage-frequency.md) to understand how to do it.
+Every action is registered with a weight, which is its frequency: pass it as the argument of `registerCoreMethod` or `registerCoreFunc`. The value chosen should be the result of an informed decision based on data from the Mattermost Community server. Check [this tutorial](coverage-frequency.md) to understand how to do it.
 
 #### Note
 
-If an added action only works on newer server versions make sure to set the `minVersion` field in [`userAction`](https://github.com/mattermost/mattermost-load-test-ng/blob/c76063def0b36d61c0467e18357cf4cca969fe8a/loadtest/control/simulcontroller/actions.go#L23) to the minimum supported server version (`control.MinSupportedVersion`) or to a newer one if the action needs it.
+If an added action only works on newer server versions make sure to pass the minimum server version in its registration: the minimum supported server version (`control.MinSupportedVersion`) or a newer one if the action needs it.
 
 ## Testing
 
