@@ -152,6 +152,16 @@ type User interface {
 	GetPostsSince(channelId string, time int64, collapsedThreads bool) ([]string, error)
 	// GetPinnedPosts fetches and returns pinned posts in a given channelId.
 	GetPinnedPosts(channelId string) (*model.PostList, error)
+	// GetFlaggedPosts fetches and returns the posts the user has saved
+	// (flagged), across all teams.
+	GetFlaggedPosts(page, perPage int) (*model.PostList, error)
+	// PinPost pins the given post and updates it in the store.
+	PinPost(postId string) error
+	// SetPostUnread marks the channel of the given post as unread from that post.
+	SetPostUnread(postId string, collapsedThreads bool) error
+	// UpdateChannelNotifyProps updates the notify props of the user's
+	// membership in the given channel and stores the result.
+	UpdateChannelNotifyProps(channelId string, props map[string]string) error
 	// GetPostsAroundLastUnread fetches and stores the posts made around last
 	// unread in a given channelId. It returns a list of posts ids.
 	GetPostsAroundLastUnread(channelId string, limitBefore, limitAfter int, collapsedThreads bool) ([]string, error)
