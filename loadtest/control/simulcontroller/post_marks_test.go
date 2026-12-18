@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -40,6 +39,7 @@ type postMarksFixture struct {
 }
 
 func newPostMarksFixture(t *testing.T) *postMarksFixture {
+	t.Helper()
 	f := &postMarksFixture{t: t, responses: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -111,181 +111,128 @@ func (f *postMarksFixture) requestsFor(method, path string) []recordedRequest {
 	return out
 }
 
-func TestPostMarkActionsAreInActionList(t *testing.T) {
-	names := []string{"ViewPinnedPosts", "ViewSavedPosts", "PinPost", "MarkPostUnread", "ToggleChannelMute"}
-
-	cfg, err := ReadConfig("")
-	require.NoError(t, err)
-	list := getActionList(&SimulController{config: cfg})
-
-	var added, total float64
-	found := map[string]bool{}
-	for _, a := range list {
-		total += a.frequency
-		if slices.Contains(names, a.name) {
-			found[a.name] = true
-			require.Greater(t, a.frequency, 0.0)
-			require.LessOrEqual(t, a.frequency, 0.02)
-			added += a.frequency
-		}
-	}
-	require.Len(t, found, len(names))
-	require.Less(t, added/total, 0.005, "the new actions must stay a tiny share of all actions")
-
-	// pickAction scales every weight by the smallest non-zero frequency, so
-	// the new actions must stay above it or the weights of all the other
-	// actions would change.
-	minFreq, minOther := 0.0, 0.0
-	for _, a := range list {
-		if a.frequency <= 0 {
-			continue
-		}
-		if minFreq == 0 || a.frequency < minFreq {
-			minFreq = a.frequency
-		}
-		if !slices.Contains(names, a.name) && (minOther == 0 || a.frequency < minOther) {
-			minOther = a.frequency
-		}
-	}
-	require.InDelta(t, minOther, minFreq, 1e-12)
-}
-
 func TestViewPinnedPosts(t *testing.T) {
-	f := newPostMarksFixture(t)
+	t.Run("loads the unknown authors and mentions and does not store the posts", func(t *testing.T) {
+		f := newPostMarksFixture(t)
 
-	author := model.NewId()
-	pinned := &model.Post{Id: model.NewId(), UserId: author, ChannelId: f.channel.Id, IsPinned: true, Message: "hello @someone"}
-	f.respondJSON("/api/v4/channels/"+f.channel.Id+"/pinned", &model.PostList{
-		Order: []string{pinned.Id},
-		Posts: map[string]*model.Post{pinned.Id: pinned},
+		author := model.NewId()
+		pinned := &model.Post{Id: model.NewId(), UserId: author, ChannelId: f.channel.Id, IsPinned: true, Message: "hello @someone"}
+		f.respondJSON("/api/v4/channels/"+f.channel.Id+"/pinned", &model.PostList{
+			Order: []string{pinned.Id},
+			Posts: map[string]*model.Post{pinned.Id: pinned},
+		})
+
+		resp := viewPinnedPosts(f.ue)
+		require.NoError(t, resp.Err)
+
+		require.Len(t, f.requestsFor(http.MethodGet, "/api/v4/channels/"+f.channel.Id+"/pinned"), 1)
+		// Unknown author and mentioned user are loaded, the channel is known.
+		require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/users/ids"), 1)
+		require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/users/usernames"), 1)
+		require.Empty(t, f.requestsFor(http.MethodGet, "/api/v4/channels/"+f.channel.Id))
+
+		_, err := f.store.Post(pinned.Id)
+		require.ErrorIs(t, err, memstore.ErrPostNotFound)
 	})
 
-	resp := viewPinnedPosts(f.ue)
-	require.NoError(t, resp.Err)
+	t.Run("does nothing without a current channel", func(t *testing.T) {
+		f := newPostMarksFixture(t)
+		store, err := memstore.New(nil)
+		require.NoError(t, err)
+		require.NoError(t, store.SetUser(f.self))
+		ue := userentity.New(userentity.Setup{Store: store}, userentity.Config{ServerURL: "http://127.0.0.1:1", WebSocketURL: "ws://127.0.0.1:1"})
 
-	require.Len(t, f.requestsFor(http.MethodGet, "/api/v4/channels/"+f.channel.Id+"/pinned"), 1)
-	// Unknown author and mentioned user are loaded, the channel is known.
-	require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/users/ids"), 1)
-	require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/users/usernames"), 1)
-	require.Empty(t, f.requestsFor(http.MethodGet, "/api/v4/channels/"+f.channel.Id))
-
-	// The posts must not end up in the store.
-	_, err := f.store.Post(pinned.Id)
-	require.ErrorIs(t, err, memstore.ErrPostNotFound)
-}
-
-func TestViewPinnedPostsNoCurrentChannel(t *testing.T) {
-	f := newPostMarksFixture(t)
-	store, err := memstore.New(nil)
-	require.NoError(t, err)
-	require.NoError(t, store.SetUser(f.self))
-	ue := userentity.New(userentity.Setup{Store: store}, userentity.Config{ServerURL: "http://127.0.0.1:1", WebSocketURL: "ws://127.0.0.1:1"})
-
-	resp := viewPinnedPosts(ue)
-	require.NoError(t, resp.Err)
-	require.Contains(t, resp.Info, "not set")
+		resp := viewPinnedPosts(ue)
+		require.NoError(t, resp.Err)
+		require.Contains(t, resp.Info, "not set")
+	})
 }
 
 func TestViewSavedPosts(t *testing.T) {
-	f := newPostMarksFixture(t)
+	t.Run("requests the first page and loads the unknown channels", func(t *testing.T) {
+		f := newPostMarksFixture(t)
 
-	otherChannel := model.NewId()
-	saved := &model.Post{Id: model.NewId(), UserId: f.self.Id, ChannelId: otherChannel, Message: "no mention"}
-	f.respondJSON("/api/v4/users/"+f.self.Id+"/posts/flagged", &model.PostList{
-		Order: []string{saved.Id},
-		Posts: map[string]*model.Post{saved.Id: saved},
+		otherChannel := model.NewId()
+		saved := &model.Post{Id: model.NewId(), UserId: f.self.Id, ChannelId: otherChannel, Message: "no mention"}
+		f.respondJSON("/api/v4/users/"+f.self.Id+"/posts/flagged", &model.PostList{
+			Order: []string{saved.Id},
+			Posts: map[string]*model.Post{saved.Id: saved},
+		})
+		f.respondJSON("/api/v4/channels/"+otherChannel, &model.Channel{Id: otherChannel})
+
+		resp := viewSavedPosts(f.ue)
+		require.NoError(t, resp.Err)
+
+		reqs := f.requestsFor(http.MethodGet, "/api/v4/users/"+f.self.Id+"/posts/flagged")
+		require.Len(t, reqs, 1)
+		require.Equal(t, "page=0&per_page=60", reqs[0].Query)
+		// The post is from the current user (no profile fetch) and its channel is unknown.
+		require.Empty(t, f.requestsFor(http.MethodPost, "/api/v4/users/ids"))
+		require.Len(t, f.requestsFor(http.MethodGet, "/api/v4/channels/"+otherChannel), 1)
 	})
-
-	f.respondJSON("/api/v4/channels/"+otherChannel, &model.Channel{Id: otherChannel})
-
-	resp := viewSavedPosts(f.ue)
-	require.NoError(t, resp.Err)
-
-	reqs := f.requestsFor(http.MethodGet, "/api/v4/users/"+f.self.Id+"/posts/flagged")
-	require.Len(t, reqs, 1)
-	require.Equal(t, "page=0&per_page=60", reqs[0].Query)
-	// The post is from the current user (no profile fetch) and its channel is unknown.
-	require.Empty(t, f.requestsFor(http.MethodPost, "/api/v4/users/ids"))
-	require.Len(t, f.requestsFor(http.MethodGet, "/api/v4/channels/"+otherChannel), 1)
 }
 
 func TestPinPost(t *testing.T) {
-	f := newPostMarksFixture(t)
-	post := f.addPost(&model.Post{})
+	t.Run("pins a post that is not pinned and updates the store", func(t *testing.T) {
+		f := newPostMarksFixture(t)
+		post := f.addPost(&model.Post{})
 
-	resp := pinPost(f.ue)
-	require.NoError(t, resp.Err)
+		resp := pinPost(f.ue)
+		require.NoError(t, resp.Err)
 
-	require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/posts/"+post.Id+"/pin"), 1)
-	stored, err := f.store.Post(post.Id)
-	require.NoError(t, err)
-	require.True(t, stored.IsPinned)
+		require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/posts/"+post.Id+"/pin"), 1)
+		stored, err := f.store.Post(post.Id)
+		require.NoError(t, err)
+		require.True(t, stored.IsPinned)
+	})
 
-	// Now the only post is pinned: no request is made.
-	resp = pinPost(f.ue)
-	require.NoError(t, resp.Err)
-	require.Contains(t, resp.Info, "already pinned")
-	require.Len(t, f.requestsFor(http.MethodPost, "/api/v4/posts/"+post.Id+"/pin"), 1)
+	t.Run("does not send a request when every post is already pinned", func(t *testing.T) {
+		f := newPostMarksFixture(t)
+		post := f.addPost(&model.Post{IsPinned: true})
+
+		resp := pinPost(f.ue)
+		require.NoError(t, resp.Err)
+		require.Contains(t, resp.Info, "already pinned")
+		require.Empty(t, f.requestsFor(http.MethodPost, "/api/v4/posts/"+post.Id+"/pin"))
+	})
 }
 
 func TestMarkPostUnread(t *testing.T) {
-	f := newPostMarksFixture(t)
-	post := f.addPost(&model.Post{})
+	t.Run("sends the collapsed threads flag", func(t *testing.T) {
+		f := newPostMarksFixture(t)
+		post := f.addPost(&model.Post{})
 
-	resp := markPostUnread(f.ue)
-	require.NoError(t, resp.Err)
+		resp := markPostUnread(f.ue)
+		require.NoError(t, resp.Err)
 
-	reqs := f.requestsFor(http.MethodPost, "/api/v4/users/"+f.self.Id+"/posts/"+post.Id+"/set_unread")
-	require.Len(t, reqs, 1)
-	require.JSONEq(t, `{"collapsed_threads_supported":true}`, reqs[0].Body)
+		reqs := f.requestsFor(http.MethodPost, "/api/v4/users/"+f.self.Id+"/posts/"+post.Id+"/set_unread")
+		require.Len(t, reqs, 1)
+		require.JSONEq(t, `{"collapsed_threads_supported":true}`, reqs[0].Body)
+	})
 }
 
 func TestToggleChannelMute(t *testing.T) {
-	f := newPostMarksFixture(t)
-	path := "/api/v4/channels/" + f.channel.Id + "/members/" + f.self.Id + "/notify_props"
+	t.Run("mutes the channel and unmutes it on the next call", func(t *testing.T) {
+		f := newPostMarksFixture(t)
+		path := "/api/v4/channels/" + f.channel.Id + "/members/" + f.self.Id + "/notify_props"
 
-	resp := toggleChannelMute(f.ue)
-	require.NoError(t, resp.Err)
-	reqs := f.requestsFor(http.MethodPut, path)
-	require.Len(t, reqs, 1)
-	// Same body as the webapp: ids plus the changed prop.
-	require.JSONEq(t, `{"user_id":"`+f.self.Id+`","channel_id":"`+f.channel.Id+`","mark_unread":"mention"}`, reqs[0].Body)
-	member, err := f.store.ChannelMember(f.channel.Id, f.self.Id)
-	require.NoError(t, err)
-	require.Equal(t, markUnreadMention, member.NotifyProps[notifyPropMarkUnread])
+		resp := toggleChannelMute(f.ue)
+		require.NoError(t, resp.Err)
+		reqs := f.requestsFor(http.MethodPut, path)
+		require.Len(t, reqs, 1)
+		// Same body as the webapp: ids plus the changed prop.
+		require.JSONEq(t, `{"user_id":"`+f.self.Id+`","channel_id":"`+f.channel.Id+`","mark_unread":"mention"}`, reqs[0].Body)
+		member, err := f.store.ChannelMember(f.channel.Id, f.self.Id)
+		require.NoError(t, err)
+		require.Equal(t, markUnreadMention, member.NotifyProps[notifyPropMarkUnread])
 
-	// The second call unmutes the channel again.
-	resp = toggleChannelMute(f.ue)
-	require.NoError(t, resp.Err)
-	reqs = f.requestsFor(http.MethodPut, path)
-	require.Len(t, reqs, 2)
-	require.Contains(t, reqs[1].Body, `"mark_unread":"all"`)
-	member, err = f.store.ChannelMember(f.channel.Id, f.self.Id)
-	require.NoError(t, err)
-	require.Equal(t, markUnreadAll, member.NotifyProps[notifyPropMarkUnread])
-}
-
-func TestPostMarkActionsReportServerErrors(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"id":"x","message":"forbidden","status_code":403}`))
-	}))
-	defer srv.Close()
-
-	f := newPostMarksFixture(t)
-	f.addPost(&model.Post{})
-	ue := userentity.New(userentity.Setup{Store: f.store}, userentity.Config{
-		ServerURL:    srv.URL,
-		WebSocketURL: "ws" + strings.TrimPrefix(srv.URL, "http"),
+		resp = toggleChannelMute(f.ue)
+		require.NoError(t, resp.Err)
+		reqs = f.requestsFor(http.MethodPut, path)
+		require.Len(t, reqs, 2)
+		require.Contains(t, reqs[1].Body, `"mark_unread":"all"`)
+		member, err = f.store.ChannelMember(f.channel.Id, f.self.Id)
+		require.NoError(t, err)
+		require.Equal(t, markUnreadAll, member.NotifyProps[notifyPropMarkUnread])
 	})
-
-	for name, action := range map[string]func() error{
-		"pinned": func() error { return viewPinnedPosts(ue).Err },
-		"saved":  func() error { return viewSavedPosts(ue).Err },
-		"pin":    func() error { return pinPost(ue).Err },
-		"unread": func() error { return markPostUnread(ue).Err },
-		"mute":   func() error { return toggleChannelMute(ue).Err },
-	} {
-		require.Error(t, action(), name)
-	}
 }

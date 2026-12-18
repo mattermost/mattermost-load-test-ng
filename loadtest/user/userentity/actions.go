@@ -502,8 +502,8 @@ func (ue *UserEntity) SetPostUnread(postId string, collapsedThreads bool) error 
 }
 
 // UpdateChannelNotifyProps updates the notify props of the user's membership in
-// the given channel. Like the webapp, it sends the ids together with the props
-// and merges them into the stored member on success.
+// the given channel. It sends the ids together with the props and merges them
+// into the stored member on success.
 func (ue *UserEntity) UpdateChannelNotifyProps(channelId string, props map[string]string) error {
 	user, err := ue.getUserFromStore()
 	if err != nil {

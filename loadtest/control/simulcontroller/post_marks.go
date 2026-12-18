@@ -15,8 +15,7 @@ import (
 )
 
 const (
-	// The webapp requests the saved posts with the default page size of
-	// Client4.getFlaggedPosts (webapp/platform/client/src/client4.ts, PER_PAGE_DEFAULT).
+	// The webapp requests the saved posts with its default page size.
 	savedPostsPerPage = 60
 
 	notifyPropMarkUnread = "mark_unread"
@@ -25,8 +24,7 @@ const (
 )
 
 // viewPinnedPosts models opening the pinned messages of the current channel in
-// the RHS (webapp actions/views/rhs.ts showPinnedPosts ->
-// mattermost-redux actions/search.ts getPinnedPosts).
+// the RHS.
 func viewPinnedPosts(u user.User) control.UserActionResponse {
 	channel, err := u.Store().CurrentChannel()
 	if errors.Is(err, memstore.ErrChannelNotFound) {
@@ -47,9 +45,7 @@ func viewPinnedPosts(u user.User) control.UserActionResponse {
 	return control.UserActionResponse{Info: fmt.Sprintf("found %d pinned posts in channel %s", len(list.Posts), channel.Id)}
 }
 
-// viewSavedPosts models opening the saved messages in the RHS (webapp
-// actions/views/rhs.ts showFlaggedPosts -> mattermost-redux actions/search.ts
-// getFlaggedPosts).
+// viewSavedPosts models opening the saved messages in the RHS.
 func viewSavedPosts(u user.User) control.UserActionResponse {
 	list, err := u.GetFlaggedPosts(0, savedPostsPerPage)
 	if err != nil {
@@ -64,9 +60,7 @@ func viewSavedPosts(u user.User) control.UserActionResponse {
 }
 
 // fetchPostListInfo mirrors what the webapp does after receiving a list of posts
-// that it shows outside of a channel (mattermost-redux actions/posts.ts
-// getMentionsAndStatusesForPosts and actions/search.ts getMissingChannelsFromPosts):
-// it loads the profiles and statuses of the authors it does not know, the
+// that it shows outside of a channel: it loads the profiles and statuses of the authors it does not know, the
 // profiles of mentioned users and the channels of the posts it does not know.
 //
 // Unlike fetchPostsInfo it does not request profile pictures or file
@@ -154,8 +148,7 @@ func fetchPostListInfo(u user.User, list *model.PostList) error {
 }
 
 // pinPost models pinning a post of the current channel from the post menu
-// (webapp actions/post_actions.ts pinPost -> POST /posts/{id}/pin). It only
-// pins posts that are not pinned yet, as the menu offers "Pin" only for those.
+// (POST /posts/{id}/pin). It only pins posts that are not pinned yet, as the menu offers "Pin" only for those.
 func pinPost(u user.User) control.UserActionResponse {
 	channel, err := u.Store().CurrentChannel()
 	if errors.Is(err, memstore.ErrChannelNotFound) {
@@ -181,10 +174,8 @@ func pinPost(u user.User) control.UserActionResponse {
 	return control.UserActionResponse{Info: fmt.Sprintf("pinned post %s", post.Id)}
 }
 
-// markPostUnread models "Mark as Unread" in the post menu (webapp
-// actions/post_actions.ts markPostAsUnread -> mattermost-redux actions/posts.ts
-// setUnreadPost). The webapp always sends collapsed_threads_supported=true
-// (webapp/platform/client/src/client4.ts markPostAsUnread).
+// markPostUnread models "Mark as Unread" in the post menu. The webapp always
+// sends collapsed_threads_supported=true.
 func markPostUnread(u user.User) control.UserActionResponse {
 	channel, err := u.Store().CurrentChannel()
 	if errors.Is(err, memstore.ErrChannelNotFound) {
@@ -208,8 +199,7 @@ func markPostUnread(u user.User) control.UserActionResponse {
 }
 
 // toggleChannelMute models the "Mute Channel"/"Unmute Channel" item of the
-// channel header menu (webapp components/channel_header_menu/menu_items/toggle_mute_channel.tsx):
-// it sets mark_unread to "mention" on a channel that is not muted and back to
+// channel header menu: it sets mark_unread to "mention" on a channel that is not muted and back to
 // "all" on a muted one, so users do not end up with every channel muted.
 func toggleChannelMute(u user.User) control.UserActionResponse {
 	channel, err := u.Store().CurrentChannel()
