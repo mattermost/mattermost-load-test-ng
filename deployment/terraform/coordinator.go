@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	client "github.com/mattermost/mattermost-load-test-ng/api/client/coordinator"
 	"github.com/mattermost/mattermost-load-test-ng/coordinator"
@@ -151,6 +152,7 @@ func (t *Terraform) StartCoordinator(config *coordinator.Config) error {
 	}
 	if st, err := coord.Status(); err == nil && st.State == coordinator.Done {
 		mlog.Info("coordinator exists and its state is done, destroying", mlog.String("status", fmt.Sprintf("%+v", st)))
+		t.recordRunStop(st)
 		if _, err := coord.Destroy(); err != nil {
 			return fmt.Errorf("failed to destroy coordinator: %w", err)
 		}
@@ -162,8 +164,28 @@ func (t *Terraform) StartCoordinator(config *coordinator.Config) error {
 		return fmt.Errorf("failed to start coordinator: %w", err)
 	}
 
+	startTime := time.Now()
+	if st, err := coord.Status(); err == nil && !st.StartTime.IsZero() {
+		startTime = st.StartTime
+	}
+	if err := t.RecordRunStart(startTime); err != nil {
+		mlog.Warn("unable to record the load-test run start", mlog.Err(err))
+	}
+
 	mlog.Info("Done")
 	return nil
+}
+
+// recordRunStop records the stop time of the current run from a coordinator
+// status, logging instead of failing since it is only metadata for exports.
+func (t *Terraform) recordRunStop(status coordinator.Status) {
+	stop := status.StopTime
+	if stop.IsZero() || stop.Before(status.StartTime) {
+		stop = time.Now()
+	}
+	if err := t.RecordRunStop(stop); err != nil {
+		mlog.Warn("unable to record the load-test run stop", mlog.Err(err))
+	}
 }
 
 // StopCoordinator stops the coordinator in the current load-test deployment.
@@ -191,6 +213,7 @@ func (t *Terraform) StopCoordinator() (coordinator.Status, error) {
 	if err != nil {
 		return status, fmt.Errorf("failed to stop coordinator: %w", err)
 	}
+	t.recordRunStop(status)
 
 	mlog.Info("Done")
 	return status, nil
@@ -218,6 +241,10 @@ func (t *Terraform) GetCoordinatorStatus() (coordinator.Status, error) {
 	status, err = coord.Status()
 	if err != nil {
 		return status, fmt.Errorf("failed to get coordinator status: %w", err)
+	}
+
+	if status.State == coordinator.Done {
+		t.recordRunStop(status)
 	}
 
 	return status, nil

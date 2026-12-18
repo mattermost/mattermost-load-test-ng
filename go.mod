@@ -7,9 +7,12 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.24
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.6
+	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.77.1
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.5
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.0
+	github.com/aws/aws-sdk-go-v2/service/iam v1.69.0
 	github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3
+	github.com/aws/aws-sdk-go-v2/service/pi v1.46.12
 	github.com/aws/aws-sdk-go-v2/service/rds v1.135.1
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.3
@@ -22,6 +25,8 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/grafana/alloy/syntax v0.1.3
 	github.com/graph-gophers/graphql-go v1.11.2
+	github.com/klauspost/compress v1.20.3
+	github.com/lib/pq v1.12.3
 	github.com/mattermost/mattermost-plugin-agents/loadtest/controller v0.0.0-20261127203155-650fab320e65
 	github.com/mattermost/mattermost-plugin-playbooks v1.41.1-0.20261005142514-61d434666dca
 	github.com/mattermost/mattermost/server/public v0.6.2-0.20261201101743-e7d32f9da03c
@@ -94,9 +99,7 @@ require (
 	github.com/jonboulle/clockwork v0.5.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kennygrant/sanitize v1.2.4 // indirect
-	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/kr/fs v0.1.0 // indirect
-	github.com/lib/pq v1.12.3 // indirect
 	github.com/mattermost/go-i18n v1.11.1-0.20211013152124-5c415071e404 // indirect
 	github.com/mattermost/gosaml2 v0.11.0 // indirect
 	github.com/mattermost/ldap v3.0.4+incompatible // indirect

@@ -12,7 +12,9 @@ export keycloak_version="24.0.2"
 
 export grafana_version="10.2.3"
 export grafana_package="grafana"
-export prometheus_version="1.8.2"
+# Keep on the same major as the Debian apt package: Prometheus 3 changes PromQL
+# semantics used by the coordinator's monitor queries.
+export prometheus_version="2.55.1"
 export prometheus_node_exporter_version="1.8.2"
 export inbucket_version="2.1.0"
 export elasticsearch_exporter_version="1.1.0"
