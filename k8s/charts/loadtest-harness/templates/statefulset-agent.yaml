@@ -69,6 +69,10 @@ spec:
               value: {{ .Values.agent.userPrefix | quote }}
             - name: LTAPI_PORT
               value: {{ .Values.agent.port | quote }}
+          envFrom:
+            - configMapRef:
+                name: lt-ablation-env
+                optional: true
           ports:
             - name: http
               containerPort: {{ .Values.agent.port }}
