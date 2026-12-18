@@ -90,7 +90,7 @@ This defines how the deployer connects to the servers and the connection IPs exp
 
 The number of Mattermost application instances.
 This value can be set to zero to enable a load-test agents only deployment.
-When this value is greater than one, an S3 bucket is automatically created in the deployment and the server is configured to use it as a file store. The application servers access the bucket through an EC2 instance role created by the deployment, so no IAM user or access key is created (see [`AppAttachIAMProfile`](#appattachiamprofile) for the exception).
+When this value is greater than one, an S3 bucket is automatically created in the deployment and the server is configured to use it as a file store (unless EFS or an external bucket is used, in which case no bucket is created). When the deployment creates the bucket, the application servers (and the job servers, if any) access it through an EC2 instance role created by the deployment, so no IAM user or access key is created (see [`AppAttachIAMProfile`](#appattachiamprofile) for the exception).
 
 ## AppInstanceType
 
@@ -102,9 +102,9 @@ The type of the EC2 instance of the application server. See type [here](https://
 
 *string*
 
-The IAM profile to attach to the application server. This is useful if you need to give the application server access to other existing AWS resources.
+The IAM profile to attach to the application servers (and to the job servers, if any). This is useful if you need to give the application server access to other existing AWS resources.
 
-An instance can only have one profile. When this value is empty and an S3 bucket is created for the file store (see [`AppInstanceCount`](#appinstancecount)), the deployment attaches its own instance role to the application servers so that they can access the bucket.
+An instance can only have one profile. When this value is empty and an S3 bucket is created for the file store (see [`AppInstanceCount`](#appinstancecount)), the deployment attaches its own instance role to the application servers (and to the job servers, if any) so that they can access the bucket.
 
 When this value is set, that role cannot be attached, and the deployment does not create any IAM user or access key either. The server is configured with the bucket name and region only, so **the profile you provide must grant access to the bucket**, or file operations will fail. The bucket is named `${ClusterName}.s3bucket`, so the profile's role needs a policy like this one:
 

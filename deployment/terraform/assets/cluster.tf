@@ -91,7 +91,7 @@ data "aws_vpc" "selected" {
 
 data "aws_subnets" "lt_selected" {
   filter {
-    name = "vpc-id"
+    name   = "vpc-id"
     values = [data.aws_vpc.selected.id]
   }
 
@@ -104,14 +104,14 @@ resource "aws_efs_file_system" "efs_shared" {
   count = var.create_efs ? 1 : 0
 
   tags = {
-   Name = "${var.cluster_name}-shared-fs"
+    Name = "${var.cluster_name}-shared-fs"
   }
 }
 
 resource "aws_efs_mount_target" "efs_mount" {
-  for_each = (var.create_efs ? toset(data.aws_subnets.lt_selected.ids) : toset([]))
-  file_system_id = aws_efs_file_system.efs_shared.0.id
-  subnet_id      = each.value
+  for_each        = (var.create_efs ? toset(data.aws_subnets.lt_selected.ids) : toset([]))
+  file_system_id  = aws_efs_file_system.efs_shared.0.id
+  subnet_id       = each.value
   security_groups = [aws_security_group.efs[0].id]
 }
 
@@ -120,7 +120,7 @@ resource "aws_efs_access_point" "shared_dir" {
 
   file_system_id = aws_efs_file_system.efs_shared.0.id
   tags = {
-   Name = "${var.cluster_name}-shared-dir"
+    Name = "${var.cluster_name}-shared-dir"
   }
 
   root_directory {
@@ -859,6 +859,10 @@ resource "aws_instance" "job_server" {
     aws_security_group.app[0].id,
   ]
 
+  # Job servers share the app servers' file store settings, which carry no S3
+  # keys, so they need the same instance profile to reach the bucket.
+  iam_instance_profile = local.s3_use_instance_role == 1 ? aws_iam_instance_profile.s3_app_profile[0].name : var.app_attach_iam_profile
+
   root_block_device {
     volume_size = var.block_device_sizes_job
     volume_type = var.block_device_type
@@ -976,7 +980,7 @@ resource "aws_security_group" "efs" {
     from_port   = 2049
     to_port     = 2049
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]  # Or use a more restricted CIDR range for your VPC
+    cidr_blocks = ["0.0.0.0/0"] # Or use a more restricted CIDR range for your VPC
   }
 
   egress {
