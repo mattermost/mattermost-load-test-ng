@@ -7,9 +7,11 @@ package websocket
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/shared/mlog"
@@ -18,7 +20,10 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
-const avgReadMsgSizeBytes = 1024
+const (
+	avgReadMsgSizeBytes = 1024
+	CloseGoingAway      = websocket.CloseGoingAway
+)
 
 // Client is the websocket client to perform all actions.
 type Client struct {
@@ -29,6 +34,7 @@ type Client struct {
 	sequence  int64
 	readWg    sync.WaitGroup
 	writeMut  sync.RWMutex
+	closeCode atomic.Int32
 }
 
 type ClientParams struct {
@@ -74,6 +80,18 @@ func (c *Client) Close() {
 	c.readWg.Wait()
 }
 
+// CloseCode returns the WebSocket close status code received from the peer, or 0 if none.
+func (c *Client) CloseCode() int {
+	return int(c.closeCode.Load())
+}
+
+func (c *Client) recordCloseCode(err error) {
+	var ce *websocket.CloseError
+	if errors.As(err, &ce) {
+		c.closeCode.Store(int32(ce.Code))
+	}
+}
+
 func (c *Client) reader() {
 	defer func() {
 		close(c.EventChannel)
@@ -89,6 +107,7 @@ func (c *Client) reader() {
 		buf.Reset()
 		_, r, err := c.conn.NextReader()
 		if err != nil {
+			c.recordCloseCode(err)
 			if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseNoStatusReceived) {
 				// log error
 				mlog.Debug("error from conn.NextReader", mlog.Err(err))
@@ -98,6 +117,7 @@ func (c *Client) reader() {
 		// Use pre-allocated buffer.
 		_, err = buf.ReadFrom(r)
 		if err != nil {
+			c.recordCloseCode(err)
 			if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseNoStatusReceived) {
 				// log error
 				mlog.Warn("error from buf.ReadFrom", mlog.Err(err))

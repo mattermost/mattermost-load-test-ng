@@ -29,9 +29,12 @@ type UserEntity struct {
 	dataChan    chan any
 	connected   bool
 	config      Config
-	metrics     *performance.UserEntityMetrics
-	wsConnID    string
-	wsServerSeq int64
+	metrics                     *performance.UserEntityMetrics
+	wsConnID                    string
+	wsServerSeq                 int64
+	wsAwaitingReconnectHello    bool
+	wsMissedMessagesOnReconnect bool
+	wsResyncFunc                func()
 }
 
 const (

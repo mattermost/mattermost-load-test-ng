@@ -23,6 +23,9 @@ const (
 	maxWebsocketReconnectDuration = 5 * time.Minute
 	maxWebsocketFails             = 7
 
+	fastReconnectMinDelay = 100 * time.Millisecond
+	fastReconnectMaxDelay = 500 * time.Millisecond
+
 	wsReconnectReasonDisconnect  = "disconnect"
 	wsReconnectReasonSeqMismatch = "seq_mismatch"
 	wsReconnectReasonDialError   = "dial_error"
@@ -119,16 +122,27 @@ func (ue *UserEntity) handlePostEvent(ev *model.WebSocketEvent) error {
 // the same event at the upper layer (controller).
 func (ue *UserEntity) wsEventHandler(ev *model.WebSocketEvent) error {
 	if ev.EventType() == model.WebsocketEventHello {
-		if connID, ok := ev.GetData()["connection_id"].(string); ok {
-			// If we already have a connectionId present, and server sends a different one,
-			// that means it's either a long timeout, or server restart, or sequence number is not found.
-			// Then we reset sequence number to 0.
-			if ue.wsConnID != "" && ue.wsConnID != connID {
+		connID, hasConnID := ev.GetData()["connection_id"].(string)
+		prevConnID := ue.wsConnID
+		isNewConn := prevConnID == ""
+		connIDChanged := hasConnID && prevConnID != "" && prevConnID != connID
+
+		if hasConnID {
+			if connIDChanged {
 				mlog.Debug("Long timeout, or server restart, or sequence number not found")
 				ue.incWebSocketConnIDReset()
 				ue.wsServerSeq = 0
 			}
 			ue.wsConnID = connID
+		}
+
+		if ue.wsAwaitingReconnectHello {
+			shouldResync := isNewConn || connIDChanged || ue.wsMissedMessagesOnReconnect
+			ue.wsAwaitingReconnectHello = false
+			ue.wsMissedMessagesOnReconnect = false
+			if shouldResync {
+				ue.triggerResync()
+			}
 		}
 	}
 
@@ -184,11 +198,42 @@ func reconnectAdvisoryDelay(ev *model.WebSocketEvent) time.Duration {
 	return time.Duration(rand.Int64N(int64(maxDelay)))
 }
 
+func fastReconnectDelay() time.Duration {
+	spread := fastReconnectMaxDelay - fastReconnectMinDelay
+	if spread <= 0 {
+		return fastReconnectMinDelay
+	}
+	return fastReconnectMinDelay + time.Duration(rand.Int64N(int64(spread)+1))
+}
+
+func (ue *UserEntity) triggerResync() {
+	if ue.wsResyncFunc != nil {
+		ue.wsResyncFunc()
+		return
+	}
+	go ue.resyncState()
+}
+
+func (ue *UserEntity) resyncState() {
+	if ue.client == nil || ue.client.AuthToken == "" || ue.store == nil {
+		return
+	}
+	if ch, err := ue.store.CurrentChannel(); err == nil && ch != nil && ch.Id != "" {
+		_ = ue.GetPostsForChannel(ch.Id, 0, 60, false)
+	}
+	if team, err := ue.store.CurrentTeam(); err == nil && team != nil && team.Id != "" {
+		if userID := ue.store.Id(); userID != "" {
+			_, _ = ue.GetChannelsForTeamForUser(team.Id, userID, false)
+		}
+	}
+}
+
 // listen starts to listen for messages on various channels.
 // It will keep reconnecting if the connection closes.
 // Only on calling Disconnect explicitly, it will return.
 func (ue *UserEntity) listen(errChan chan error) {
 	connectionFailCount := 0
+	fastRetryUsed := false
 	var disconnectedAt time.Time
 start:
 	for {
@@ -233,9 +278,14 @@ start:
 					chanClosed = true
 					break
 				}
+				if ev.EventType() == model.WebsocketEventHello {
+					fastRetryUsed = false
+				}
 				if err := ue.wsEventHandler(ev); err != nil {
 					if errors.Is(err, errSeqMismatch) {
 						ue.incWebSocketReconnects(wsReconnectReasonSeqMismatch)
+						ue.wsAwaitingReconnectHello = true
+						ue.wsMissedMessagesOnReconnect = true
 						disconnectedAt = time.Now()
 						client.Close()
 						ue.decWebSocketConnections()
@@ -243,6 +293,7 @@ start:
 					}
 					if errors.Is(err, errReconnectAdvisory) {
 						ue.incWebSocketReconnects(wsReconnectReasonAdvisory)
+						ue.wsAwaitingReconnectHello = true
 						disconnectedAt = time.Now()
 						client.Close()
 						ue.decWebSocketConnections()
@@ -301,9 +352,18 @@ start:
 
 		ue.decWebSocketConnections()
 		ue.incWebSocketReconnects(wsReconnectReasonDisconnect)
+		ue.wsAwaitingReconnectHello = true
 		disconnectedAt = time.Now()
 
-		connectionFailCount++
+		var waitTime time.Duration
+		if client.CloseCode() == websocket.CloseGoingAway && !fastRetryUsed {
+			fastRetryUsed = true
+			waitTime = fastReconnectDelay()
+		} else {
+			connectionFailCount++
+			waitTime = getWaitTime(connectionFailCount)
+		}
+
 		select {
 		// Draining the channel to avoid blocking the sender.
 		case <-ue.dataChan:
@@ -311,7 +371,7 @@ start:
 			// Explicit disconnect. Return.
 			close(ue.wsClosed)
 			return
-		case <-time.After(getWaitTime(connectionFailCount)):
+		case <-time.After(waitTime):
 		}
 		// Reconnect again.
 	}
