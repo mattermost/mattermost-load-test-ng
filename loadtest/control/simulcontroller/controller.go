@@ -334,14 +334,44 @@ func getActionList(c *SimulController) []userAction {
 			frequency:        0.001,
 			minServerVersion: semver.MustParse("10.3.0"),
 		},
+		// The frequencies of the next five actions are not calibrated against
+		// production telemetry (see docs/coverage-frequency.md).
+		{
+			name:             "ViewPinnedPosts",
+			run:              viewPinnedPosts,
+			frequency:        0.02,
+			minServerVersion: control.MinSupportedVersion,
+		},
+		{
+			name:             "ViewSavedPosts",
+			run:              viewSavedPosts,
+			frequency:        0.02,
+			minServerVersion: control.MinSupportedVersion,
+		},
+		{
+			name:             "PinPost",
+			run:              pinPost,
+			frequency:        0.005,
+			minServerVersion: control.MinSupportedVersion,
+		},
+		{
+			name:             "MarkPostUnread",
+			run:              markPostUnread,
+			frequency:        0.01,
+			minServerVersion: control.MinSupportedVersion,
+		},
+		{
+			name:             "ToggleChannelMute",
+			run:              toggleChannelMute,
+			frequency:        0.005,
+			minServerVersion: control.MinSupportedVersion,
+		},
 		// All actions are required to contain a valid minServerVersion:
 		//   - If the action is present in server versions equal or older than
 		//     control.MinSupportedVersion, use control.MinSupportedVersion.
 		//   - If the action is not released in any stable version of the
 		//     server, use control.UnreleasedVersion
 	}
-
-	actions = append(actions, c.postMarkActions()...)
 
 	// Include the actions from registered plugins
 	for _, plugin := range c.plugins {

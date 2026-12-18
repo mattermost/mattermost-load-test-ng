@@ -14,19 +14,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 )
 
-// Frequencies of the actions that mirror the pinned posts list, the saved posts
-// list, pinning a post, marking a post as unread and muting a channel.
-//
-// These values are NOT calibrated against production telemetry (see
-// docs/coverage-frequency.md). They are intentionally far below the other
-// actions: all five together add about 0.4% of the weight of the action list.
 const (
-	freqViewPinnedPosts = 0.02
-	freqViewSavedPosts  = 0.02
-	freqPinPost         = 0.005
-	freqMarkPostUnread  = 0.01
-	freqToggleMute      = 0.005
-
 	// The webapp requests the saved posts with the default page size of
 	// Client4.getFlaggedPosts (webapp/platform/client/src/client4.ts, PER_PAGE_DEFAULT).
 	savedPostsPerPage = 60
@@ -35,42 +23,6 @@ const (
 	markUnreadAll        = "all"
 	markUnreadMention    = "mention"
 )
-
-// postMarkActions returns the pinned, saved, pin, mark unread and mute actions.
-func (c *SimulController) postMarkActions() []userAction {
-	return []userAction{
-		{
-			name:             "ViewPinnedPosts",
-			run:              viewPinnedPosts,
-			frequency:        freqViewPinnedPosts,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "ViewSavedPosts",
-			run:              viewSavedPosts,
-			frequency:        freqViewSavedPosts,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "PinPost",
-			run:              pinPost,
-			frequency:        freqPinPost,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "MarkPostUnread",
-			run:              markPostUnread,
-			frequency:        freqMarkPostUnread,
-			minServerVersion: control.MinSupportedVersion,
-		},
-		{
-			name:             "ToggleChannelMute",
-			run:              toggleChannelMute,
-			frequency:        freqToggleMute,
-			minServerVersion: control.MinSupportedVersion,
-		},
-	}
-}
 
 // viewPinnedPosts models opening the pinned messages of the current channel in
 // the RHS (webapp actions/views/rhs.ts showPinnedPosts ->
