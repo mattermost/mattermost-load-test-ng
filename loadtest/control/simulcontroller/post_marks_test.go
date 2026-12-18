@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -110,53 +111,43 @@ func (f *postMarksFixture) requestsFor(method, path string) []recordedRequest {
 	return out
 }
 
-func TestPostMarkActionsAreGatedByConfig(t *testing.T) {
+func TestPostMarkActionsAreInActionList(t *testing.T) {
 	names := []string{"ViewPinnedPosts", "ViewSavedPosts", "PinPost", "MarkPostUnread", "ToggleChannelMute"}
 
-	t.Run("disabled by default", func(t *testing.T) {
-		cfg, err := ReadConfig("")
-		require.NoError(t, err)
-		require.False(t, cfg.EnablePostMarkActions)
+	cfg, err := ReadConfig("")
+	require.NoError(t, err)
+	list := getActionList(&SimulController{config: cfg})
 
-		c := &SimulController{config: cfg}
-		for _, a := range getActionList(c) {
-			require.NotContains(t, names, a.name)
-		}
-	})
-
-	t.Run("enabled", func(t *testing.T) {
-		off := getActionList(&SimulController{config: &Config{}})
-		on := getActionList(&SimulController{config: &Config{EnablePostMarkActions: true}})
-		require.Len(t, on, len(off)+len(names))
-
-		var added float64
-		for _, a := range on[len(off):] {
-			require.Contains(t, names, a.name)
+	var added, total float64
+	found := map[string]bool{}
+	for _, a := range list {
+		total += a.frequency
+		if slices.Contains(names, a.name) {
+			found[a.name] = true
 			require.Greater(t, a.frequency, 0.0)
 			require.LessOrEqual(t, a.frequency, 0.02)
 			added += a.frequency
 		}
+	}
+	require.Len(t, found, len(names))
+	require.Less(t, added/total, 0.005, "the new actions must stay a tiny share of all actions")
 
-		// pickAction scales every weight by the smallest non-zero frequency, so
-		// the new actions must not lower it or the weights of all the other
-		// actions would change.
-		minFreq := func(list []userAction) float64 {
-			m := 0.0
-			for _, a := range list {
-				if a.frequency > 0 && (m == 0 || a.frequency < m) {
-					m = a.frequency
-				}
-			}
-			return m
+	// pickAction scales every weight by the smallest non-zero frequency, so
+	// the new actions must stay above it or the weights of all the other
+	// actions would change.
+	minFreq, minOther := 0.0, 0.0
+	for _, a := range list {
+		if a.frequency <= 0 {
+			continue
 		}
-		require.InDelta(t, minFreq(off), minFreq(on), 1e-12)
-
-		var total float64
-		for _, a := range off {
-			total += a.frequency
+		if minFreq == 0 || a.frequency < minFreq {
+			minFreq = a.frequency
 		}
-		require.Less(t, added/(total+added), 0.005, "the new actions must stay a tiny share of all actions")
-	})
+		if !slices.Contains(names, a.name) && (minOther == 0 || a.frequency < minOther) {
+			minOther = a.frequency
+		}
+	}
+	require.InDelta(t, minOther, minFreq, 1e-12)
 }
 
 func TestViewPinnedPosts(t *testing.T) {

@@ -15,8 +15,7 @@ import (
 )
 
 // Frequencies of the actions that mirror the pinned posts list, the saved posts
-// list, pinning a post, marking a post as unread and muting a channel. They are
-// only added to the action list when Config.EnablePostMarkActions is set.
+// list, pinning a post, marking a post as unread and muting a channel.
 //
 // These values are NOT calibrated against production telemetry (see
 // docs/coverage-frequency.md). They are intentionally far below the other
@@ -37,7 +36,7 @@ const (
 	markUnreadMention    = "mention"
 )
 
-// postMarkActions returns the actions added by EnablePostMarkActions.
+// postMarkActions returns the pinned, saved, pin, mark unread and mute actions.
 func (c *SimulController) postMarkActions() []userAction {
 	return []userAction{
 		{

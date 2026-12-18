@@ -12,13 +12,11 @@ The minium amount of time (in milliseconds) the controlled users will wait betwe
 
 The average amount of time (in milliseconds) the controlled users will wait between actions.
 
-## EnablePostMarkActions
+## Pinned posts, saved posts, mark as unread and mute actions
 
-*bool*
+The simulator always includes five actions that the webapp has: opening the pinned posts of the current channel (`ViewPinnedPosts`, `GET /channels/{id}/pinned`), opening the saved posts (`ViewSavedPosts`, `GET /users/{id}/posts/flagged?page=0&per_page=60`), pinning a post (`PinPost`, `POST /posts/{id}/pin`), marking a post as unread (`MarkPostUnread`, `POST /users/{id}/posts/{id}/set_unread`) and muting or unmuting the current channel (`ToggleChannelMute`, `PUT /channels/{id}/members/{id}/notify_props`). The two list actions also load the unknown authors, mentioned users and channels of the returned posts, as the webapp does.
 
-Default: `false`. Adds five actions that the webapp has and the simulator did not: opening the pinned posts of the current channel (`ViewPinnedPosts`, `GET /channels/{id}/pinned`), opening the saved posts (`ViewSavedPosts`, `GET /users/{id}/posts/flagged?page=0&per_page=60`), pinning a post (`PinPost`, `POST /posts/{id}/pin`), marking a post as unread (`MarkPostUnread`, `POST /users/{id}/posts/{id}/set_unread`) and muting or unmuting the current channel (`ToggleChannelMute`, `PUT /channels/{id}/members/{id}/notify_props`). The two list actions also load the unknown authors, mentioned users and channels of the returned posts, as the webapp does.
-
-With the default the action list is identical to previous versions, so the traffic does not change. When enabled, the new actions have frequencies of 0.02, 0.02, 0.005, 0.01 and 0.005 (together about 0.39% of the total weight of the action list). These values are not calibrated against production telemetry (see [coverage-frequency.md](../coverage-frequency.md)).
+They have frequencies of 0.02, 0.02, 0.005, 0.01 and 0.005 (together about 0.39% of the total weight of the action list). These values are not calibrated against production telemetry (see [coverage-frequency.md](../coverage-frequency.md)). There is no option to turn them off: compared with previous versions, about 0.39% of the actions of every simulated user are these five.
 
 Notes for interpreting results: pinned posts are never unpinned by the simulator, so the pinned list of a channel only grows during a run, and the server returns it without a limit. Saved posts are not created by the simulator, so `ViewSavedPosts` only returns data for users that already have saved posts in the database.
 

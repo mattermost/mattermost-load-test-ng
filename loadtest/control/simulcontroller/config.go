@@ -21,12 +21,6 @@ type Config struct {
 	// The percentage of all posts that are replies
 	PercentReplies float64 `default:"0.18" validate:"range:[0,1]"`
 
-	// Enables the actions that open the pinned and saved posts, pin a post,
-	// mark a post as unread and mute a channel (ViewPinnedPosts, ViewSavedPosts,
-	// PinPost, MarkPostUnread, ToggleChannelMute). Off by default so the
-	// traffic of existing configurations does not change.
-	EnablePostMarkActions bool `default:"false"`
-
 	// The IDs of the enabled plugins.
 	EnabledPlugins []string
 }
