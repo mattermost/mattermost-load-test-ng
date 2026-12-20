@@ -149,7 +149,7 @@ func (c *GenController) Run() {
 	}
 
 	// Create CPA fields
-	if cpaEnabled {
+	if cpaEnabled && c.config.NumCPAFields > 0 {
 		actions := map[string]userAction{
 			"createCPAField": {
 				run:        c.createCPAField,
