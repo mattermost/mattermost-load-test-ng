@@ -1,0 +1,21 @@
+{
+  "Only": [
+    "core:SwitchTeam",
+    "core:SwitchChannel",
+    "core:ScrollChannel",
+    "core:OpenDirectOrGroupChannel",
+    "core:UnreadCheck",
+    "core:CreatePost",
+    "core:AddReaction",
+    "core:EditPost",
+    "core:DeletePost",
+    "core:ViewThread",
+    "core:UpdateThreadRead",
+    "core:CreateDirectChannel",
+    "core:SearchPosts",
+    "core:SearchChannels",
+    "core:SearchUsers",
+    "core:UpsertDraft",
+    "core:DeleteDraft"
+  ]
+}

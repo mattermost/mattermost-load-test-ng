@@ -1,0 +1,19 @@
+{
+  "Disable": [
+    "core:CreatePublicChannel",
+    "core:CreatePrivateChannel",
+    "core:CreateGroupChannel",
+    "core:CreateDirectChannel",
+    "core:EditPost",
+    "core:DeletePost"
+  ],
+  "Weights": {
+    "core:SwitchChannel": 10,
+    "core:ScrollChannel": 5,
+    "core:ViewThread": 0.6,
+    "core:CreatePost": 0.2,
+    "core:AddReaction": 0.03,
+    "core:UpsertDraft": 0.1,
+    "core:DeleteDraft": 0.3
+  }
+}

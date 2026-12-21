@@ -28,10 +28,38 @@ const (
 	probabilityAttachFileToPost = 0.02
 )
 
-// maxServerVersion is a server version newer than any actual one. Selections
-// are checked against it when the controller is created, as the server version
-// is not known until the controller runs.
-var maxServerVersion = semver.Version{Major: 999}
+// AnyServerVersion is a server version newer than any actual one, to resolve
+// selections without leaving actions out. Selections are checked against it when
+// the controller is created, as the server version is not known until the
+// controller runs.
+var AnyServerVersion = semver.Version{Major: 999}
+
+// spawnPlugins creates an instance of every plugin and registers all their
+// actions, so that they can be selected by name. The caller keeps the instances
+// that the test uses.
+func spawnPlugins() []plugins.SimulController {
+	var spawned []plugins.SimulController
+	plugins.SpawnPluginControllers(plugins.TypeSimulController, func(p plugins.Controller) {
+		s, ok := p.(plugins.SimulController)
+		if !ok {
+			// Should never happen
+			mlog.Error("The provided plugins.Controller cannot be casted to plugins.SimulController", mlog.String("plugin_id", p.PluginId()))
+			return
+		}
+		spawned = append(spawned, s)
+	})
+	registerPluginActions(spawned)
+	return spawned
+}
+
+// selectionOf returns the selection of actions that the configuration asks for,
+// including the actions of the plugins that EnabledPlugins turns on.
+func selectionOf(config *Config, spawned []plugins.SimulController) sim.Selection {
+	configured := slices.DeleteFunc(slices.Clone(spawned), func(p plugins.SimulController) bool {
+		return !slices.Contains(config.EnabledPlugins, p.PluginId())
+	})
+	return withEnabledPlugins(config.Selection(), config.EnabledPlugins, collectPluginActions(configured))
+}
 
 // getActionList builds the list of actions that the controller can run, which
 // is what can be injected: the actions in the registry, except for the ones of
@@ -113,28 +141,12 @@ func New(id int, user user.User, config *Config, status chan<- control.UserStatu
 		wg:                 &sync.WaitGroup{},
 	}
 
-	var spawned []plugins.SimulController
-	plugins.SpawnPluginControllers(plugins.TypeSimulController, func(p plugins.Controller) {
-		s, ok := p.(plugins.SimulController)
-		if !ok {
-			// Should never happen
-			mlog.Error("The provided plugins.Controller cannot be casted to plugins.SimulController", mlog.String("plugin_id", p.PluginId()))
-			return
-		}
-		spawned = append(spawned, s)
-	})
-
 	controller.ctx = withController(context.Background(), controller)
-	// All the actions of all the plugins are registered, so that they can be
-	// selected by name, but only the plugins that the test uses are kept.
-	registerPluginActions(spawned)
 
-	configured := slices.DeleteFunc(slices.Clone(spawned), func(p plugins.SimulController) bool {
-		return !slices.Contains(config.EnabledPlugins, p.PluginId())
-	})
-	controller.selection = withEnabledPlugins(config.Selection(), config.EnabledPlugins, collectPluginActions(configured))
+	spawned := spawnPlugins()
+	controller.selection = selectionOf(config, spawned)
 
-	weights, err := sim.NewWeights(controller.selection, maxServerVersion)
+	weights, err := sim.NewWeights(controller.selection, AnyServerVersion)
 	if err != nil {
 		return nil, fmt.Errorf("could not resolve the actions to run: %w", err)
 	}

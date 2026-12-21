@@ -112,6 +112,14 @@ This will begin to run the load-test across the whole cluster of load-test agent
 
 NOTE: If you are not a Mattermost staff, then most likely you would want to set the `--service_environment` flag to `production` so that the right license type is picked up. Internally, we use test licenses.
 
+### List the actions of the simulation
+
+```sh
+go run ./cmd/ltctl loadtest actions list --controller-config config/simulcontroller.json
+```
+
+This prints every action that the simulated users can run, with its weight, the share of the picks it gets and the oldest server it works with, under a [simulative controller configuration](config/simulcontroller.md#choosing-the-actions). Actions that are off are listed too, so it is also how to find the ones that can be turned on. It does not need a deployment, so it can be used to check a selection before a test starts. Use `--server-version` to leave out the actions that need a newer server.
+
 ### Show the load-test status
 
 ```sh

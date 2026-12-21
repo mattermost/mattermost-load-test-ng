@@ -110,6 +110,7 @@ validate-json-configs:
 	$(GO) run ./scripts/json_validator.go config/simplecontroller.sample.json
 	$(GO) run ./scripts/json_validator.go config/simulcontroller.sample.json
 	$(GO) run ./scripts/json_validator.go config/browsercontroller.sample.json
+	@for f in config/presets/*.json; do $(GO) run ./scripts/json_validator.go $$f || exit 1; done
 
 validate-example-configs: ## Validate example config files against real config structs.
 	$(GO) run ./cmd/validate-examples --type comparison examples/config/release/json/comparison.json
@@ -120,6 +121,8 @@ validate-example-configs: ## Validate example config files against real config s
 	$(GO) run ./cmd/validate-examples --type config examples/config/perfcomp/json/config.json
 	$(GO) run ./cmd/validate-examples --type coordinator examples/config/perfcomp/json/coordinator.json
 	$(GO) run ./cmd/validate-examples --type deployer examples/config/perfcomp/json/deployer.json
+	$(GO) run ./cmd/validate-examples --type simulcontroller config/simulcontroller.sample.json
+	@for f in config/presets/*.json; do $(GO) run ./cmd/validate-examples --type simulcontroller $$f || exit 1; done
 
 test: ## Run all tests.
 	$(GO) test -v -mod=readonly -race -tags=integration ./...

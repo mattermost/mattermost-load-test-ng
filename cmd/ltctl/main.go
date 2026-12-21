@@ -422,6 +422,13 @@ func main() {
 		resetCmd,
 	}
 
+	actionsCmd := &cobra.Command{
+		Use:   "actions",
+		Short: "Inspect the actions of the simulation",
+	}
+	actionsCmd.AddCommand(newActionsListCmd())
+	loadtestComands = append(loadtestComands, actionsCmd)
+
 	loadtestCmd.AddCommand(loadtestComands...)
 	rootCmd.AddCommand(loadtestCmd)
 

@@ -20,7 +20,7 @@ import (
 func resolvedWeights(t *testing.T, c *SimulController) map[string]float64 {
 	t.Helper()
 
-	w, err := sim.NewWeights(c.selection, maxServerVersion)
+	w, err := sim.NewWeights(c.selection, AnyServerVersion)
 	require.NoError(t, err)
 
 	res := map[string]float64{}

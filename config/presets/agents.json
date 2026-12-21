@@ -1,0 +1,4 @@
+{
+  "Enable": ["mattermost-ai:*"],
+  "Weights": {"mattermost-ai:*": 0.01}
+}
