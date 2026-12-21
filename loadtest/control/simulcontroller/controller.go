@@ -225,6 +225,8 @@ func (c *SimulController) Run() {
 		return
 	}
 
+	logWeights(c.selection, c.serverVersion, weights)
+
 	var action *userAction
 	for {
 		select {
