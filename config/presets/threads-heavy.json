@@ -1,0 +1,26 @@
+{
+  "Only": [
+    "core:SwitchTeam",
+    "core:SwitchChannel",
+    "core:ScrollChannel",
+    "core:UnreadCheck",
+    "core:CreatePost",
+    "core:AddReaction",
+    "core:ViewGlobalThreads",
+    "core:ViewThread",
+    "core:UpdateThreadRead",
+    "core:FollowThread",
+    "core:UnfollowThread",
+    "core:MarkAllThreadsInTeamAsRead"
+  ],
+  "Weights": {
+    "core:ViewGlobalThreads": 3,
+    "core:ViewThread": 3,
+    "core:UpdateThreadRead": 2,
+    "core:FollowThread": 0.5,
+    "core:UnfollowThread": 0.1,
+    "core:MarkAllThreadsInTeamAsRead": 0.01,
+    "core:CreatePost": 2,
+    "core:SwitchChannel": 2
+  }
+}

@@ -58,6 +58,22 @@ Actions are named `<prefix>:<name>`: the core actions are `core:CreatePost`, `co
 
 An empty selection runs the core actions with their default weights, as before. The selection is resolved once, when the controller is created, and it cannot be changed during a test. The controller does not start if a name does not match any action, if a weight is negative or if no action is left to pick: the error says which setting has the problem. Actions that need a newer server than the one under test are left out.
 
+Run `ltctl loadtest actions list --controller-config <file>` to see what a configuration resolves to: the weight and share of every action.
+
+Every agent of a test gets the same configuration from the coordinator, and logs the actions it resolved, with their weights and shares, when its first user starts.
+
+### Presets
+
+[`config/presets`](../../config/presets) has starting points for common cases. They are plain files, copied and edited, not code: each is a fragment of this configuration, so it can be used as it is (`--controller-config config/presets/read-heavy.json`) or have its keys copied into your own file.
+
+| File | What it runs |
+|---|---|
+| `chat-core.json` | Only everyday chat actions, at their default weights. |
+| `read-heavy.json` | The default mix with much less writing and much more reading. |
+| `threads-heavy.json` | Mostly threads, with some posting and navigation. |
+| `playbooks.json` | The default mix plus the Playbooks actions. |
+| `agents.json` | The default mix plus the Agents actions. |
+
 The names of the core actions used to have no prefix. They are still accepted: `"CreatePost"` is `"core:CreatePost"`.
 
 ## EnabledPlugins

@@ -1,0 +1,4 @@
+{
+  "Enable": ["playbooks:*"],
+  "Weights": {"playbooks:*": 0.1}
+}
