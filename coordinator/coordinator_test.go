@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"encoding/json"
+	"github.com/mattermost/mattermost-load-test-ng/coordinator/cluster"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -53,15 +54,15 @@ func setupAPIServer(t *testing.T) *httptest.Server {
 }
 
 func TestNew(t *testing.T) {
-	c, err := New(nil, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err := New(nil, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.Error(t, err)
 	require.Nil(t, c)
 
-	c, err = New(newConfig(t), loadtest.Config{}, logger.New(&logger.Settings{}))
+	c, err = New(newConfig(t), loadtest.Config{}, cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.Error(t, err)
 	require.Nil(t, c)
 
-	c, err = New(newConfig(t), newLoadTestConfig(t), nil)
+	c, err = New(newConfig(t), newLoadTestConfig(t), cluster.ControllerConfigs{}, nil)
 	require.Error(t, err)
 	require.Nil(t, c)
 
@@ -70,7 +71,7 @@ func TestNew(t *testing.T) {
 
 	cfg := newConfig(t)
 	cfg.ClusterConfig.Agents[0].ApiURL = srv.URL
-	c, err = New(cfg, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err = New(cfg, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.NoError(t, err)
 	require.NotNil(t, c)
 
@@ -78,7 +79,7 @@ func TestNew(t *testing.T) {
 	cfg = newConfig(t)
 	cfg.ClusterConfig.Agents[0].ApiURL = srv.URL
 	cfg.MonitorConfig.Queries = nil
-	c, err = New(cfg, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err = New(cfg, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.NoError(t, err)
 	require.NotNil(t, c)
 }
@@ -90,7 +91,7 @@ func TestRun(t *testing.T) {
 	cfg := newConfig(t)
 	cfg.ClusterConfig.Agents[0].ApiURL = srv.URL
 
-	c, err := New(cfg, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err := New(cfg, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.NoError(t, err)
 	require.NotNil(t, c)
 
@@ -130,7 +131,7 @@ func TestStop(t *testing.T) {
 	cfg := newConfig(t)
 	cfg.ClusterConfig.Agents[0].ApiURL = srv.URL
 
-	c, err := New(cfg, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err := New(cfg, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.NoError(t, err)
 	require.NotNil(t, c)
 	c.mut.RLock()
@@ -169,7 +170,7 @@ func TestStatus(t *testing.T) {
 	cfg := newConfig(t)
 	cfg.ClusterConfig.Agents[0].ApiURL = srv.URL
 
-	c, err := New(cfg, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err := New(cfg, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.NoError(t, err)
 	require.NotNil(t, c)
 
@@ -202,7 +203,7 @@ func TestConcurrency(t *testing.T) {
 	cfg := newConfig(t)
 	cfg.ClusterConfig.Agents[0].ApiURL = srv.URL
 
-	c, err := New(cfg, newLoadTestConfig(t), logger.New(&logger.Settings{}))
+	c, err := New(cfg, newLoadTestConfig(t), cluster.ControllerConfigs{}, logger.New(&logger.Settings{}))
 	require.NoError(t, err)
 	require.NotNil(t, c)
 

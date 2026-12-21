@@ -10,10 +10,12 @@ import (
 
 	client "github.com/mattermost/mattermost-load-test-ng/api/client/coordinator"
 	"github.com/mattermost/mattermost-load-test-ng/coordinator"
+	"github.com/mattermost/mattermost-load-test-ng/coordinator/cluster"
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/simulcontroller"
 	"github.com/mattermost/mattermost-load-test-ng/logger"
 
 	"github.com/stretchr/testify/require"
@@ -33,7 +35,7 @@ func createCoordinator(t *testing.T, id, serverURL string) *client.Coordinator {
 	coord, err := client.New(id, serverURL, nil)
 	require.NoError(t, err)
 	require.NotNil(t, coord)
-	_, err = coord.Create(&coordConfig, &ltConfig)
+	_, err = coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{})
 	require.NoError(t, err)
 	return coord
 }
@@ -57,17 +59,31 @@ func TestCreateCoordinator(t *testing.T) {
 	require.NotNil(t, coord)
 
 	t.Run("missing coordConfig", func(t *testing.T) {
-		status, err := coord.Create(nil, nil)
+		status, err := coord.Create(nil, nil, cluster.ControllerConfigs{})
 		require.Error(t, err)
 		require.EqualError(t, err, "client: coordConfig should not be nil")
 		require.Empty(t, status)
 	})
 
 	t.Run("missing ltConfig", func(t *testing.T) {
-		status, err := coord.Create(&coordinator.Config{}, nil)
+		status, err := coord.Create(&coordinator.Config{}, nil, cluster.ControllerConfigs{})
 		require.Error(t, err)
 		require.EqualError(t, err, "client: ltConfig should not be nil")
 		require.Empty(t, status)
+	})
+
+	t.Run("invalid controller config", func(t *testing.T) {
+		var coordConfig coordinator.Config
+		var ltConfig loadtest.Config
+		defaults.Set(&coordConfig)
+		defaults.Set(&ltConfig)
+		ltConfig.UserControllerConfiguration.ServerVersion = control.MinSupportedVersion.String()
+		ltConfig.ConnectionConfiguration.ServerURL = mmServer.URL
+		coordConfig.ClusterConfig.Agents[0].ApiURL = server.URL
+		_, err := coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{
+			Simul: &simulcontroller.Config{MinIdleTimeMs: 1000, AvgIdleTimeMs: 10},
+		})
+		require.ErrorContains(t, err, "could not validate controller config")
 	})
 
 	t.Run("successful creation", func(t *testing.T) {
@@ -78,7 +94,7 @@ func TestCreateCoordinator(t *testing.T) {
 		ltConfig.UserControllerConfiguration.ServerVersion = control.MinSupportedVersion.String()
 		ltConfig.ConnectionConfiguration.ServerURL = mmServer.URL
 		coordConfig.ClusterConfig.Agents[0].ApiURL = server.URL
-		_, err := coord.Create(&coordConfig, &ltConfig)
+		_, err := coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{})
 		require.NoError(t, err)
 	})
 
@@ -90,7 +106,7 @@ func TestCreateCoordinator(t *testing.T) {
 		ltConfig.UserControllerConfiguration.ServerVersion = control.MinSupportedVersion.String()
 		ltConfig.ConnectionConfiguration.ServerURL = mmServer.URL
 		coordConfig.ClusterConfig.Agents[0].ApiURL = server.URL
-		status, err := coord.Create(&coordConfig, &ltConfig)
+		status, err := coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{})
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "load-test coordinator with id coord0 already exists")
 		require.Empty(t, status)

@@ -25,6 +25,7 @@ import (
 type LoadAgentCluster struct {
 	config        LoadAgentClusterConfig
 	ltConfig      loadtest.Config
+	controllers   ControllerConfigs
 	agents        []*client.Agent
 	browserAgents []*client.Agent
 	errMap        map[*client.Agent]*errorTrack
@@ -36,15 +37,33 @@ type errorTrack struct {
 	totalErrors int64
 }
 
-func createAgent(agent *client.Agent, ltConfig loadtest.Config) error {
-	// TODO: UserController config should probably come from the upper layer
-	// and be passed through.
+// ControllerConfigs holds the configuration of the user controllers that the
+// agents of the cluster are created with. The configuration of the type of
+// controller that the load-test config uses is given to every agent, so that
+// all of them run with the same settings, such as the selection of actions.
+//
+// A configuration that is nil is read from its default file, as it has always
+// been.
+type ControllerConfigs struct {
+	Simple *simplecontroller.Config
+	Simul  *simulcontroller.Config
+}
+
+func createAgent(agent *client.Agent, ltConfig loadtest.Config, controllers ControllerConfigs) error {
 	var ucConfig interface{}
 	var err error
 	switch ltConfig.UserControllerConfiguration.Type {
 	case loadtest.UserControllerSimple:
+		if controllers.Simple != nil {
+			ucConfig = controllers.Simple
+			break
+		}
 		ucConfig, err = simplecontroller.ReadConfig("")
 	case loadtest.UserControllerSimulative:
+		if controllers.Simul != nil {
+			ucConfig = controllers.Simul
+			break
+		}
 		ucConfig, err = simulcontroller.ReadConfig("")
 	}
 	if err != nil {
@@ -59,8 +78,9 @@ func createAgent(agent *client.Agent, ltConfig loadtest.Config) error {
 }
 
 // New creates and initializes a new LoadAgentCluster for the given config.
+// The controllers are the configuration that every agent is created with.
 // An error is returned if the initialization fails.
-func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, log *mlog.Logger) (*LoadAgentCluster, error) {
+func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, controllers ControllerConfigs, log *mlog.Logger) (*LoadAgentCluster, error) {
 	if log == nil {
 		return nil, errors.New("logger should not be nil")
 	}
@@ -82,7 +102,7 @@ func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, log *mlog.Logg
 			continue
 		}
 
-		if err := createAgent(agent, ltConfig); err != nil {
+		if err := createAgent(agent, ltConfig, controllers); err != nil {
 			return nil, err
 		}
 	}
@@ -101,7 +121,7 @@ func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, log *mlog.Logg
 			continue
 		}
 
-		if err := createAgent(browserAgent, ltConfig); err != nil {
+		if err := createAgent(browserAgent, ltConfig, controllers); err != nil {
 			return nil, err
 		}
 	}
@@ -111,6 +131,7 @@ func New(config LoadAgentClusterConfig, ltConfig loadtest.Config, log *mlog.Logg
 		browserAgents: browserAgents,
 		config:        config,
 		ltConfig:      ltConfig,
+		controllers:   controllers,
 		errMap:        errMap,
 		log:           log,
 	}, nil
@@ -229,7 +250,7 @@ func (c *LoadAgentCluster) Status() (Status, error) {
 		st, err := agent.Status()
 		// Agent probably crashed. We create it again.
 		if errors.Is(err, client.ErrAgentNotFound) {
-			if err := createAgent(agent, c.ltConfig); err != nil {
+			if err := createAgent(agent, c.ltConfig, c.controllers); err != nil {
 				c.log.Error("agent create failed", mlog.Err(err))
 			}
 		} else if err != nil {
@@ -258,7 +279,7 @@ func (c *LoadAgentCluster) Status() (Status, error) {
 		st, err := browserAgent.Status()
 		// Agent probably crashed. We create it again.
 		if errors.Is(err, client.ErrAgentNotFound) {
-			if err := createAgent(browserAgent, c.ltConfig); err != nil {
+			if err := createAgent(browserAgent, c.ltConfig, c.controllers); err != nil {
 				c.log.Error("browser agent create failed", mlog.Err(err))
 			}
 

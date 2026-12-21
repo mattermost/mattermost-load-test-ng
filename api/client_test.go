@@ -13,6 +13,7 @@ import (
 	agentClient "github.com/mattermost/mattermost-load-test-ng/api/client/agent"
 	coordClient "github.com/mattermost/mattermost-load-test-ng/api/client/coordinator"
 	"github.com/mattermost/mattermost-load-test-ng/coordinator"
+	"github.com/mattermost/mattermost-load-test-ng/coordinator/cluster"
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
@@ -216,7 +217,7 @@ func TestCoordClientConcurrency(t *testing.T) {
 		ltConfig.ConnectionConfiguration.ServerURL = mmServer.URL
 		coordConfig.ClusterConfig.Agents[0].Id = coord.Id() + "-agent"
 		coordConfig.ClusterConfig.Agents[0].ApiURL = server.URL
-		_, err := coord.Create(&coordConfig, &ltConfig)
+		_, err := coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{})
 		require.NoError(t, err)
 		return coord
 	}
@@ -237,7 +238,7 @@ func TestCoordClientConcurrency(t *testing.T) {
 		wg.Add(n)
 		for i := 0; i < n; i++ {
 			go func() {
-				_, err := coord.Create(&coordConfig, &ltConfig)
+				_, err := coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{})
 				if err == nil {
 					// Purposely not using atomics here. The race condition would only
 					// trigger if the test were to fail.

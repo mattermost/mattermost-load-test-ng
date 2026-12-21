@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/mattermost/mattermost-load-test-ng/coordinator"
+	"github.com/mattermost/mattermost-load-test-ng/coordinator/cluster"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
 	"github.com/mattermost/mattermost-load-test-ng/logger"
 
@@ -37,7 +38,7 @@ func RunCoordinatorCmdF(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	c, err := coordinator.New(cfg, *ltConfig, log)
+	c, err := coordinator.New(cfg, *ltConfig, cluster.ControllerConfigs{}, log)
 	if err != nil {
 		return fmt.Errorf("failed to create coordinator: %w", err)
 	}
