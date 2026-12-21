@@ -11,12 +11,13 @@ import (
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/deployment"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/simulcontroller"
 
 	"github.com/wiggin77/merror"
 )
 
 func main() {
-	configType := flag.String("type", "", "config type: config, comparison, coordinator, deployer")
+	configType := flag.String("type", "", "config type: config, comparison, coordinator, deployer, simulcontroller")
 	flag.Parse()
 
 	if *configType == "" {
@@ -43,6 +44,14 @@ func main() {
 		cfg, err = coordinator.ReadConfig(filePath)
 	case "deployer":
 		cfg, err = deployment.ReadConfig(filePath)
+	case "simulcontroller":
+		var simulConfig *simulcontroller.Config
+		simulConfig, err = simulcontroller.ReadConfig(filePath)
+		cfg = simulConfig
+		if err == nil {
+			// The selection of actions is only valid against the registered ones.
+			_, err = simulcontroller.ListActions(simulConfig, simulcontroller.AnyServerVersion)
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "error: unknown config type %q\n", *configType)
 		os.Exit(1)
