@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 
 	"github.com/blang/semver"
@@ -31,10 +33,11 @@ import (
 //   - tracks the registered names and not the IDs: the prefix of a name is the
 //     text before its first colon, and a plugin ID is a valid prefix because
 //     it cannot have colons.
-//   - registers it with the frequency the first instance declares, and leaves
-//     the frequency of the action to the plugin, which is the way it is
-//     declared today. The controller overlays the frequency of its own
-//     instance on the registered weight.
+//   - registers it with a weight of 0: the actions of a plugin need the plugin
+//     in the server under test, so they are off unless the selection of the
+//     test turns them on, or the plugin is listed in EnabledPlugins. In that
+//     case, [withEnabledPlugins] gives them the frequency their own instance
+//     declares, as it has always been.
 
 // pluginAction is an action of a plugin, as provided by one plugin instance.
 type pluginAction struct {
@@ -109,13 +112,12 @@ func registerPluginActions(pluginInstances []plugins.SimulController) {
 				MinServerVersion: minServerVersion,
 				Run:              runPluginAction(name),
 			}
-			weight := sim.Weight(a.Frequency)
-			if err := errors.Join(action.Validate(), weight.Validate()); err != nil {
+			if err := errors.Join(action.Validate(), sim.Weight(a.Frequency).Validate()); err != nil {
 				mlog.Error("Ignoring an invalid plugin action", mlog.String("plugin_id", p.PluginId()), mlog.String("action", a.Name), mlog.Err(err))
 				continue
 			}
 
-			sim.Register(action, weight)
+			sim.Register(action, 0)
 			adaptedActions[name] = true
 		}
 	}
@@ -140,4 +142,55 @@ func runPluginAction(name string) func(ctx context.Context, u sim.User) sim.Resu
 		}
 		return toResult(action.run(typed))
 	}
+}
+
+// hasPrefix returns whether any of the actions that can be picked has the given
+// prefix.
+func hasPrefix(w *sim.Weights, prefix string) bool {
+	return slices.ContainsFunc(w.Actions(), func(wa sim.WeightedAction) bool {
+		return wa.Prefix() == prefix
+	})
+}
+
+// withEnabledPlugins adds to the selection what the deprecated EnabledPlugins
+// setting asks for: the actions of the plugins it lists are enabled, with the
+// frequency that the plugin gives them. What the selection already says about
+// an action, a weight by its name or by a prefix, or disabling it, wins over the
+// frequency of the plugin.
+func withEnabledPlugins(sel sim.Selection, enabledPlugins []string, actions map[string]pluginAction) sim.Selection {
+	if len(enabledPlugins) == 0 {
+		return sel
+	}
+
+	sel.Enable = slices.Clone(sel.Enable)
+	sel.Weights = maps.Clone(sel.Weights)
+	if sel.Weights == nil {
+		sel.Weights = map[string]float64{}
+	}
+
+	// A plugin that has not registered any action, because it is not linked in
+	// the binary or because it has none, has never made a difference.
+	registered := sim.Prefixes()
+	for _, id := range enabledPlugins {
+		if slices.Contains(registered, id) {
+			sel.Enable = append(sel.Enable, id+sim.PrefixSeparator+"*")
+		}
+	}
+
+	for name, a := range actions {
+		if _, registered := sim.LookupAction(name); !registered {
+			continue
+		}
+		// Weights are applied after Disable, so a default weight must not
+		// turn on an action that the selection disables.
+		overridden := slices.ContainsFunc(sel.Disable, func(pattern string) bool { return sim.MatchName(pattern, name) })
+		for pattern := range sel.Weights {
+			overridden = overridden || sim.MatchName(pattern, name)
+		}
+		if !overridden {
+			sel.Weights[name] = a.frequency
+		}
+	}
+
+	return sel
 }

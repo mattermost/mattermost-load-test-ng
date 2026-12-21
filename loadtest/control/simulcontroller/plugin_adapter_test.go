@@ -68,12 +68,12 @@ func TestRegisterPluginActions(t *testing.T) {
 
 	newAdapterController(t, first)
 
-	t.Run("actions are registered with the plugin ID as prefix and the plugin frequency as weight", func(t *testing.T) {
+	t.Run("actions are registered with the plugin ID as prefix and off", func(t *testing.T) {
 		wa, ok := sim.LookupAction("adapterreg:One")
 		require.True(t, ok)
 		require.Equal(t, "adapterreg", wa.Prefix())
 		require.Equal(t, semver.MustParse("12.1.0"), wa.MinServerVersion)
-		require.Equal(t, sim.Weight(2.5), wa.Weight)
+		require.Equal(t, sim.Weight(0), wa.Weight)
 
 		_, ok = sim.LookupAction("adapterreg:Two")
 		require.True(t, ok)
@@ -85,13 +85,13 @@ func TestRegisterPluginActions(t *testing.T) {
 		require.False(t, isAdaptedAction("adapterreg:Unknown"))
 	})
 
-	t.Run("registering again does not duplicate actions nor change the weight", func(t *testing.T) {
+	t.Run("registering again does not duplicate actions", func(t *testing.T) {
 		before := len(sim.Actions())
 		registerPluginActions([]plugins.SimulController{second})
 		require.Len(t, sim.Actions(), before)
 
 		wa, _ := sim.LookupAction("adapterreg:One")
-		require.Equal(t, sim.Weight(2.5), wa.Weight)
+		require.Equal(t, sim.Weight(0), wa.Weight)
 	})
 
 	t.Run("actions with an invalid frequency are not registered", func(t *testing.T) {
@@ -188,12 +188,14 @@ func TestPluginActionsAdapter(t *testing.T) {
 		require.True(t, isAdaptedAction("adapterenabled:One"))
 		require.False(t, isAdaptedAction(corePrefix+".SwitchChannel"))
 
-		// Plugins that are not enabled in any controller are not registered.
-		_, ok = sim.LookupAction("adapterdisabled:Three")
-		require.False(t, ok)
+		// The actions of all the plugins are registered, so that they can be
+		// selected by name, and they are off.
+		wa, ok := sim.LookupAction("adapterdisabled:Three")
+		require.True(t, ok)
+		require.Equal(t, sim.Weight(0), wa.Weight)
 	})
 
-	t.Run("the list only has the actions of enabled plugins, weighted by the plugin", func(t *testing.T) {
+	t.Run("the list only has the actions of the plugins in use, and they get the weight of the plugin", func(t *testing.T) {
 		byName := map[string]userAction{}
 		for _, a := range c.actionList {
 			byName[a.name] = a
@@ -201,8 +203,8 @@ func TestPluginActionsAdapter(t *testing.T) {
 		require.Contains(t, byName, "adapterenabled:One")
 		require.Contains(t, byName, "adapterenabled:Two")
 		require.NotContains(t, byName, "adapterdisabled:Three")
-		require.Equal(t, 2.5, byName["adapterenabled:One"].frequency)
-		require.Equal(t, semver.MustParse("12.1.0"), byName["adapterenabled:Two"].minServerVersion)
+		require.Equal(t, 2.5, resolvedWeights(t, c)["adapterenabled:One"])
+		require.NotContains(t, resolvedWeights(t, c), "adapterdisabled:Three")
 		require.Equal(t, 1, countPrefix(c.actionList, "playbooks:"), "other plugins are listed too")
 	})
 
@@ -256,7 +258,7 @@ func TestPluginActionsAdapterDottedPluginID(t *testing.T) {
 	enabled, enabledStatus := newControllerWithConfig(t, &enabledConfig)
 	close(enabledStatus) // not used
 	require.True(t, isAdaptedAction("com.adapter.dotted:One"))
-	require.Equal(t, 3.0, enabled.actionMap["com.adapter.dotted:One"].frequency)
+	require.Equal(t, 3.0, resolvedWeights(t, enabled)["com.adapter.dotted:One"])
 
 	other, otherStatus := newControllerWithConfig(t, config)
 	close(otherStatus) // not used

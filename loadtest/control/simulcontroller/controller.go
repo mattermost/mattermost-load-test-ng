@@ -28,23 +28,22 @@ const (
 	probabilityAttachFileToPost = 0.02
 )
 
-// getActionList builds the list of actions of the controller out of the actions
-// in the registry and their registered weights.
-//
-// Actions of plugins are only part of the list if the plugin is enabled in the
-// controller, and weigh what the plugin says.
+// maxServerVersion is a server version newer than any actual one. Selections
+// are checked against it when the controller is created, as the server version
+// is not known until the controller runs.
+var maxServerVersion = semver.Version{Major: 999}
+
+// getActionList builds the list of actions that the controller can run, which
+// is what can be injected: the actions in the registry, except for the ones of
+// plugins that are not in use in the controller. Which of them are picked, and
+// how often, is decided by the weights resolved from the selection.
 func getActionList(c *SimulController) []userAction {
 	registered := sim.Actions()
 
 	actions := make([]userAction, 0, len(registered))
 	for _, wa := range registered {
-		weight := float64(wa.Weight)
-		if isAdaptedAction(wa.Name) {
-			pa, ok := c.pluginActions[wa.Name]
-			if !ok {
-				continue
-			}
-			weight = pa.frequency
+		if _, provided := c.pluginActions[wa.Name]; isAdaptedAction(wa.Name) && !provided {
+			continue
 		}
 
 		action := wa.Action
@@ -53,8 +52,6 @@ func getActionList(c *SimulController) []userAction {
 			run: func(u user.User) control.UserActionResponse {
 				return toResponse(action.Run(c.ctx, u))
 			},
-			frequency:        weight,
-			minServerVersion: action.MinServerVersion,
 		})
 	}
 
@@ -78,6 +75,7 @@ type SimulController struct {
 	config             *Config
 	actionList         []userAction
 	actionMap          map[string]userAction
+	selection          sim.Selection // the actions to run and how often, from the configuration
 	injectedActionChan chan userAction
 	stopChan           chan struct{}   // this channel coordinates the stop sequence of the controller
 	stoppedChan        chan struct{}   // blocks until controller cleans up everything
@@ -115,20 +113,36 @@ func New(id int, user user.User, config *Config, status chan<- control.UserStatu
 		wg:                 &sync.WaitGroup{},
 	}
 
+	var spawned []plugins.SimulController
 	plugins.SpawnPluginControllers(plugins.TypeSimulController, func(p plugins.Controller) {
-		if slices.Contains(config.EnabledPlugins, p.PluginId()) {
-			s, ok := p.(plugins.SimulController)
-			if !ok {
-				// Should never happen
-				mlog.Error("The provided plugins.Controller cannot be casted to plugins.SimulController", mlog.String("plugin_id", p.PluginId()))
-				return
-			}
-			controller.plugins = append(controller.plugins, s)
+		s, ok := p.(plugins.SimulController)
+		if !ok {
+			// Should never happen
+			mlog.Error("The provided plugins.Controller cannot be casted to plugins.SimulController", mlog.String("plugin_id", p.PluginId()))
+			return
 		}
+		spawned = append(spawned, s)
 	})
 
 	controller.ctx = withController(context.Background(), controller)
-	registerPluginActions(controller.plugins)
+	// All the actions of all the plugins are registered, so that they can be
+	// selected by name, but only the plugins that the test uses are kept.
+	registerPluginActions(spawned)
+
+	configured := slices.DeleteFunc(slices.Clone(spawned), func(p plugins.SimulController) bool {
+		return !slices.Contains(config.EnabledPlugins, p.PluginId())
+	})
+	controller.selection = withEnabledPlugins(config.Selection(), config.EnabledPlugins, collectPluginActions(configured))
+
+	weights, err := sim.NewWeights(controller.selection, maxServerVersion)
+	if err != nil {
+		return nil, fmt.Errorf("could not resolve the actions to run: %w", err)
+	}
+	for _, p := range spawned {
+		if slices.Contains(config.EnabledPlugins, p.PluginId()) || hasPrefix(weights, p.PluginId()) {
+			controller.plugins = append(controller.plugins, p)
+		}
+	}
 	controller.pluginActions = collectPluginActions(controller.plugins)
 
 	controller.actionList = getActionList(controller)
@@ -204,26 +218,25 @@ func (c *SimulController) Run() {
 		return
 	}
 
-	var action *userAction
-	var err error
-
-	// Filter only actions that are available for the current server
-	var supportedActions []userAction
-	for _, action := range c.actionList {
-		if c.isVersionSupported(action.minServerVersion) {
-			supportedActions = append(supportedActions, action)
-		}
+	// Resolve the actions that can be picked for the version of this server.
+	weights, err := sim.NewWeights(c.selection, c.serverVersion)
+	if err != nil {
+		c.sendFailStatus(fmt.Sprintf("could not resolve the actions to run for server version %q: %s", c.serverVersion.String(), err))
+		return
 	}
 
+	var action *userAction
 	for {
 		select {
 		case ia := <-c.injectedActionChan: // injected actions are run first
 			action = &ia
 		default:
-			action, err = pickAction(supportedActions)
-			if err != nil {
-				panic(fmt.Sprintf("simulcontroller: failed to pick action %s", err.Error()))
+			picked, ok := c.actionMap[weights.Pick().Name]
+			if !ok {
+				c.sendFailStatus("the picked action cannot be run by the controller")
+				return
 			}
+			action = &picked
 		}
 
 		c.runAction(action)
