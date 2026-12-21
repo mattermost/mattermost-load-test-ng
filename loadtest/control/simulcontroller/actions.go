@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/blang/semver"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/plugins"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store"
@@ -25,11 +24,8 @@ import (
 )
 
 type userAction struct {
-	name      string
-	run       control.UserAction
-	frequency float64
-	// The minimum server version in which this action is available
-	minServerVersion semver.Version
+	name string
+	run  control.UserAction
 }
 
 func (c *SimulController) connect() error {

@@ -48,33 +48,24 @@ func TestCoreActionsRunWithTheControllerFromTheContext(t *testing.T) {
 	})
 }
 
-func TestActionListFromTheRegisteredWeights(t *testing.T) {
+func TestActionListHasAllTheActionsOfTheController(t *testing.T) {
 	c, statusChan := newController(t)
 	close(statusChan) // not used
 
-	frequencies := map[string]float64{}
+	inList := map[string]bool{}
 	for _, a := range c.actionList {
-		frequencies[a.name] = a.frequency
-	}
-
-	// Core actions are picked with the weight they were registered with.
-	for _, wa := range sim.Actions() {
-		if wa.Prefix() == corePrefix {
-			require.Contains(t, frequencies, wa.Name)
-			require.Equal(t, float64(wa.Weight), frequencies[wa.Name], wa.Name)
-		}
+		inList[a.name] = true
 	}
 
 	// The registry and the list of the controller have the same actions,
-	// except for the ones of plugins that are not enabled.
+	// except for the ones of plugins that are not in use.
 	for _, a := range sim.Actions() {
-		_, inList := frequencies[a.Name]
-		switch {
-		case a.Prefix() == corePrefix:
-			require.True(t, inList, a.Name)
-		case !isAdaptedAction(a.Name):
-			require.True(t, inList, a.Name)
+		_, provided := c.pluginActions[a.Name]
+		if isAdaptedAction(a.Name) && !provided {
+			require.False(t, inList[a.Name], a.Name)
+			continue
 		}
+		require.True(t, inList[a.Name], a.Name)
 	}
 }
 

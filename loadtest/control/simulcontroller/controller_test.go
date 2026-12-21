@@ -10,6 +10,7 @@ import (
 
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/control"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/plugins"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/sim"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/store/memstore"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest/user/userentity"
 	"github.com/stretchr/testify/require"
@@ -127,8 +128,11 @@ func TestGetActionList(t *testing.T) {
 	c, statusChan := newController(t)
 	close(statusChan) // not used
 	actions := getActionList(c)
+	require.NotEmpty(t, actions)
 	for _, action := range actions {
-		require.NotZero(t, action.minServerVersion, "All actions must have minServerVersion set")
+		registered, ok := sim.LookupAction(action.name)
+		require.True(t, ok, action.name)
+		require.NotZero(t, registered.MinServerVersion, "All actions must have minServerVersion set")
 	}
 }
 
@@ -157,12 +161,15 @@ func TestAgentsActionsInActionMapWhenEnabled(t *testing.T) {
 
 	const chAction = "mattermost-ai:AskAgentChannelMention"
 	const dmAction = "mattermost-ai:AskAgentDM"
-	ch, okCH := c.actionMap[chAction]
+	_, okCH := c.actionMap[chAction]
 	require.True(t, okCH, "prefixed Agents channel action should appear in actionMap")
-	require.InDelta(t, 0.001, ch.frequency, 1e-9)
-	dm, okDM := c.actionMap[dmAction]
+	_, okDM := c.actionMap[dmAction]
 	require.True(t, okDM, "prefixed Agents DM action should appear in actionMap")
-	require.InDelta(t, 0.001, dm.frequency, 1e-9)
+
+	// Agents declares the frequency of its actions, which EnabledPlugins keeps.
+	weights := resolvedWeights(t, c)
+	require.InDelta(t, 0.001, weights[chAction], 1e-9)
+	require.InDelta(t, 0.001, weights[dmAction], 1e-9)
 
 	_, hasBare := c.actionMap["AskAgentChannelMention"]
 	require.False(t, hasBare, "Agents actions must be prefixed by plugin ID in maps and logs")
