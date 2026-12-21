@@ -110,7 +110,7 @@ func runLoadTest(config Config, ltConfig loadtest.Config, coordConfig coordinato
 			coordConfig.ClusterConfig.Agents[j].Id = fmt.Sprintf("coord-%s-agent-%s", coord.Id(), agent.Id)
 			coordConfig.ClusterConfig.Agents[j].ApiURL = agent.ApiURL
 		}
-		if _, err := coord.Create(&coordConfig, &ltConfig); err != nil {
+		if _, err := coord.Create(&coordConfig, &ltConfig, cluster.ControllerConfigs{}); err != nil {
 			return fmt.Errorf("failed to create coordinator: %w", err)
 		}
 		fmt.Printf("%s created\n", coord.Id())

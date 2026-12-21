@@ -248,9 +248,11 @@ func (c *Coordinator) InjectAction(actionID string) error {
 }
 
 // New creates and initializes a new Coordinator for the given config.
-// The ltConfig parameter is used to create and configure load-test agents.
+// The ltConfig parameter is used to create and configure load-test agents, and
+// so are the controllers, which are the configuration of their user
+// controllers. The ones that are not set are read from their default files.
 // An error is returned if the initialization fails.
-func New(config *Config, ltConfig loadtest.Config, log *mlog.Logger) (*Coordinator, error) {
+func New(config *Config, ltConfig loadtest.Config, controllers cluster.ControllerConfigs, log *mlog.Logger) (*Coordinator, error) {
 	if config == nil {
 		return nil, errors.New("coordinator: config should not be nil")
 	}
@@ -267,7 +269,7 @@ func New(config *Config, ltConfig loadtest.Config, log *mlog.Logger) (*Coordinat
 		return nil, fmt.Errorf("could not validate ltConfig against clusterConfig: %w", err)
 	}
 
-	cluster, err := cluster.New(clusterConfig, ltConfig, log)
+	cluster, err := cluster.New(clusterConfig, ltConfig, controllers, log)
 	if err != nil {
 		return nil, fmt.Errorf("coordinator: failed to create cluster: %w", err)
 	}

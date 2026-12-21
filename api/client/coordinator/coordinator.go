@@ -11,7 +11,10 @@ import (
 	"net/http"
 
 	"github.com/mattermost/mattermost-load-test-ng/coordinator"
+	"github.com/mattermost/mattermost-load-test-ng/coordinator/cluster"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/simplecontroller"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/simulcontroller"
 )
 
 // Coordinator represents a load-test coordinator.
@@ -91,7 +94,7 @@ func (c *Coordinator) Id() string {
 
 // Create creates a new coordinator resource with the given configs.
 // Returns the coordinator status or an error in case of failure.
-func (c *Coordinator) Create(coordConfig *coordinator.Config, ltConfig *loadtest.Config) (coordinator.Status, error) {
+func (c *Coordinator) Create(coordConfig *coordinator.Config, ltConfig *loadtest.Config, controllers cluster.ControllerConfigs) (coordinator.Status, error) {
 	var status coordinator.Status
 	if coordConfig == nil {
 		return status, errors.New("client: coordConfig should not be nil")
@@ -101,11 +104,15 @@ func (c *Coordinator) Create(coordConfig *coordinator.Config, ltConfig *loadtest
 	}
 
 	data := struct {
-		CoordinatorConfig *coordinator.Config
-		LoadTestConfig    *loadtest.Config
+		CoordinatorConfig      *coordinator.Config
+		LoadTestConfig         *loadtest.Config
+		SimpleControllerConfig *simplecontroller.Config `json:",omitempty"`
+		SimulControllerConfig  *simulcontroller.Config  `json:",omitempty"`
 	}{
 		coordConfig,
 		ltConfig,
+		controllers.Simple,
+		controllers.Simul,
 	}
 
 	configData, err := json.Marshal(data)

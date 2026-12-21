@@ -10,8 +10,11 @@ import (
 
 	client "github.com/mattermost/mattermost-load-test-ng/api/client/coordinator"
 	"github.com/mattermost/mattermost-load-test-ng/coordinator"
+	"github.com/mattermost/mattermost-load-test-ng/coordinator/cluster"
 	"github.com/mattermost/mattermost-load-test-ng/defaults"
 	"github.com/mattermost/mattermost-load-test-ng/loadtest"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/simplecontroller"
+	"github.com/mattermost/mattermost-load-test-ng/loadtest/control/simulcontroller"
 
 	"github.com/gorilla/mux"
 )
@@ -48,8 +51,10 @@ func (a *api) getCoordinatorById(w http.ResponseWriter, r *http.Request) (*coord
 
 func (a *api) createCoordinatorHandler(w http.ResponseWriter, r *http.Request) {
 	var data struct {
-		CoordinatorConfig coordinator.Config
-		LoadTestConfig    loadtest.Config
+		CoordinatorConfig      coordinator.Config
+		LoadTestConfig         loadtest.Config
+		SimpleControllerConfig *simplecontroller.Config `json:",omitempty"`
+		SimulControllerConfig  *simulcontroller.Config  `json:",omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		writeCoordinatorResponse(w, http.StatusBadRequest, &client.CoordinatorResponse{
@@ -68,6 +73,27 @@ func (a *api) createCoordinatorHandler(w http.ResponseWriter, r *http.Request) {
 
 	config := data.CoordinatorConfig
 
+	// The configuration of the controllers is given to every agent the
+	// coordinator creates. The ones that are not in the request are read from
+	// their default files.
+	controllers := cluster.ControllerConfigs{
+		Simple: data.SimpleControllerConfig,
+		Simul:  data.SimulControllerConfig,
+	}
+	var invalid error
+	if controllers.Simple != nil {
+		invalid = defaults.Validate(controllers.Simple)
+	}
+	if invalid == nil && controllers.Simul != nil {
+		invalid = defaults.Validate(controllers.Simul)
+	}
+	if invalid != nil {
+		writeCoordinatorResponse(w, http.StatusBadRequest, &client.CoordinatorResponse{
+			Error: fmt.Sprintf("could not validate controller config: %s", invalid),
+		})
+		return
+	}
+
 	id := r.FormValue("id")
 	if val, ok := a.getResource(id); ok && val != nil {
 		if _, ok := val.(*coordinator.Coordinator); ok {
@@ -82,7 +108,7 @@ func (a *api) createCoordinatorHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c, err := coordinator.New(&config, ltConfig, a.coordLog)
+	c, err := coordinator.New(&config, ltConfig, controllers, a.coordLog)
 	if err != nil {
 		writeCoordinatorResponse(w, http.StatusBadRequest, &client.CoordinatorResponse{
 			Id:      id,

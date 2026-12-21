@@ -157,7 +157,7 @@ func (t *Terraform) StartCoordinator(config *coordinator.Config) error {
 			return fmt.Errorf("failed to destroy coordinator: %w", err)
 		}
 	}
-	if _, err := coord.Create(config, agentConfig); err != nil {
+	if _, err := coord.Create(config, agentConfig, cluster.ControllerConfigs{Simple: simpleConfig, Simul: simulConfig}); err != nil {
 		return fmt.Errorf("failed to create coordinator: %w", err)
 	}
 	if _, err := coord.Run(); err != nil {
